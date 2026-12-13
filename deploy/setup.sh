@@ -3,10 +3,10 @@
 # 리뷰허브 서버 자동 설치 스크립트 (Ubuntu 22.04 / 24.04)
 # AWS Lightsail '시작 스크립트' 또는 네이버 클라우드 'Init Script'에 통째로 붙여넣으세요.
 # 서버에 공인 IP가 연결된 뒤에 실행돼야 https 주소가 제대로 만들어져요.
-# 아래 두 줄만 사장님 값으로 바꾸면 돼요.
+# 아래 APP_PASSWORD 한 줄만 사장님 비밀번호로 바꾸면 돼요 (영문+숫자).
 # ─────────────────────────────────────────────────────────────
 APP_PASSWORD="여기에-앱-비밀번호"
-REPO_URL="https://github.com/깃허브아이디/review-hub.git"
+REPO_URL="https://github.com/wkddmsgh3-cpu/review-hub.git"
 # ─────────────────────────────────────────────────────────────
 
 set -euxo pipefail
