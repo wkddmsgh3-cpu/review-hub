@@ -25,13 +25,27 @@
    - 요금제: **메모리 2GB 이상** 추천 (브라우저를 돌려야 해서)
    - **시작 스크립트 추가**에 `deploy/setup.sh` 내용을 통째로 붙여넣고, 맨 위 `APP_PASSWORD`와 `REPO_URL`을 바꿔요
      (비밀번호는 영문과 숫자로만 해주세요)
-3. **방화벽 열기**: 인스턴스 → 네트워킹 → IPv4 방화벽에 **HTTPS (443)** 규칙 추가
+3. **방화벽 열기**: 인스턴스 → 네트워킹 → IPv4 방화벽에 **HTTP (80)**, **HTTPS (443)** 규칙 확인/추가
 4. **고정 IP**: 네트워킹 → 고정 IP 생성 후 이 인스턴스에 연결 (재시작해도 주소가 안 바뀌게)
    - 고정 IP를 설치 **후에** 붙였다면 브라우저 SSH에서 `sudo bash /opt/review-hub/deploy/setup.sh` 를 한 번 더 실행해요
 5. 10~15분 뒤 브라우저 SSH에서 `cat /opt/review-hub/접속주소.txt` → 나온 `https://…sslip.io` 주소로 폰에서 접속
 
 업데이트: 브라우저 SSH에서 `sudo bash /opt/review-hub/deploy/update.sh`
 설치 기록 보기: `sudo tail -50 /var/log/review-hub-setup.log`
+
+### 네이버 클라우드(NCP)로 할 때
+
+AWS 대신 [네이버 클라우드](https://www.ncloud.com)를 써도 돼요. `deploy/setup.sh`는 그대로 써요.
+(콘솔 메뉴 이름은 개편에 따라 조금 다를 수 있어요)
+
+1. 회원가입 후 결제수단 등록 → 콘솔에서 **Server** 생성
+   - 이미지: **Ubuntu 22.04 또는 24.04**, 사양: **메모리 2GB 이상**
+2. **Init Script**(초기화 스크립트)에 `deploy/setup.sh` 내용을 붙여넣고 서버 생성 때 선택
+   (Init Script를 못 쓰면 서버 접속 후 직접 `sudo bash setup.sh`로 실행)
+3. **공인 IP**를 신청해서 서버에 연결해요. 네이버 클라우드는 공인 IP가 자동으로 붙지 않아요.
+   - 공인 IP를 서버 생성 **후에** 붙였다면 `sudo bash /opt/review-hub/deploy/setup.sh`를 한 번 더 실행해요
+4. **ACG**(방화벽)에서 **80, 443 포트**를 열어요 (접근 소스 `0.0.0.0/0`)
+5. 설치가 끝나면 `cat /opt/review-hub/접속주소.txt`에 나온 주소로 폰에서 접속
 
 ## 설치 방법 B: 윈도우 PC (처음 한 번)
 
