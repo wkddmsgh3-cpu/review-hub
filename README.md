@@ -35,17 +35,17 @@
 
 ### 네이버 클라우드(NCP)로 할 때
 
-AWS 대신 [네이버 클라우드](https://www.ncloud.com)를 써도 돼요. `deploy/setup.sh`는 그대로 써요.
-(콘솔 메뉴 이름은 개편에 따라 조금 다를 수 있어요)
+네이버 클라우드 Init Script는 **영어만, 주석 없이** 써야 해서 전용 스크립트 `deploy/ncp-init.sh`를 써요.
+이 스크립트는 공인 IP가 붙어 인터넷이 될 때까지 기다렸다가 알아서 설치해요. 서버 터미널에 접속할 필요가 없어요.
 
-1. 회원가입 후 결제수단 등록 → 콘솔에서 **Server** 생성
-   - 이미지: **Ubuntu 22.04 또는 24.04**, 사양: **메모리 2GB 이상**
-2. **Init Script**(초기화 스크립트)에 `deploy/setup.sh` 내용을 붙여넣고 서버 생성 때 선택
-   (Init Script를 못 쓰면 서버 접속 후 직접 `sudo bash setup.sh`로 실행)
-3. **공인 IP**를 신청해서 서버에 연결해요. 네이버 클라우드는 공인 IP가 자동으로 붙지 않아요.
-   - 공인 IP를 서버 생성 **후에** 붙였다면 `sudo bash /opt/review-hub/deploy/setup.sh`를 한 번 더 실행해요
-4. **ACG**(방화벽)에서 **80, 443 포트**를 열어요 (접근 소스 `0.0.0.0/0`)
-5. 설치가 끝나면 `cat /opt/review-hub/접속주소.txt`에 나온 주소로 폰에서 접속
+1. 콘솔 **Server → Init Script → Script 생성**: OS는 Linux, 내용에 `deploy/ncp-init.sh`를 붙여넣고
+   둘째 줄 `APP_PASSWORD="change-me-1234"`의 따옴표 안만 내 비밀번호로 바꿔요 (영문+숫자)
+2. **Server 생성**: Ubuntu 22.04 또는 24.04, 메모리 2GB 이상, Script 항목에서 1번 스크립트 선택
+   (인증키 .pem 파일은 잃어버리지 않게 보관)
+3. **Public IP → 공인 IP 신청** → 이 서버에 연결
+4. 서버의 **ACG** → Inbound 규칙 추가: TCP 80, TCP 443, 접근 소스 `0.0.0.0/0` → 적용
+5. 15~20분 뒤 폰에서 `https://공인IP의점을하이픈으로.sslip.io` 로 접속
+   (예: 공인 IP가 `211.188.50.7` 이면 `https://211-188-50-7.sslip.io`)
 
 ## 설치 방법 B: 윈도우 PC (처음 한 번)
 
