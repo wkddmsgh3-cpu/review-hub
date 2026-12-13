@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { fail } from "@/lib/http";
 import { saveSettings } from "@/lib/settings";
 import { platform, type PlatformId } from "@/lib/platforms/registry";
-import { closeContext, currentPageUrl } from "@/lib/platforms/browser";
+import { activePage, closeContext, currentPageUrl } from "@/lib/platforms/browser";
 import { openLoginWindow, syncPlatform } from "@/lib/platforms/sync";
 
 /**
@@ -16,7 +16,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const { id } = await ctx.params;
   if (!platform(id)) return fail("알 수 없는 플랫폼", 404);
   const pid = id as PlatformId;
-  const { action, url } = (await req.json()) as { action: string; url?: string };
+  const { action, url, input } = (await req.json()) as {
+    action: string;
+    url?: string;
+    input?: { kind: string; x?: number; y?: number; text?: string; key?: string; dy?: number };
+  };
   try {
     switch (action) {
       case "login":
@@ -31,6 +35,20 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       case "close":
         await closeContext(pid);
         return NextResponse.json({ ok: true });
+      case "input": {
+        // 원격 로그인 창 조작 (x, y 는 화면 대비 비율 0~1)
+        const page = activePage(pid);
+        if (!page || !input) throw new Error("열린 창이 없어요");
+        const vp = page.viewportSize() ?? { width: 1100, height: 820 };
+        if (input.kind === "click") await page.mouse.click((input.x ?? 0) * vp.width, (input.y ?? 0) * vp.height);
+        else if (input.kind === "type") await page.keyboard.type(input.text ?? "", { delay: 30 });
+        else if (input.kind === "key") await page.keyboard.press(input.key ?? "Enter");
+        else if (input.kind === "scroll") await page.mouse.wheel(0, input.dy ?? 400);
+        else if (input.kind === "back") await page.goBack().catch(() => {});
+        else if (input.kind === "goto" && input.text) await page.goto(input.text, { waitUntil: "domcontentloaded" });
+        await page.waitForTimeout(300);
+        return NextResponse.json({ ok: true, url: page.url() });
+      }
       case "sync":
         return NextResponse.json(await syncPlatform(pid));
       default:

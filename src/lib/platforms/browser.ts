@@ -19,7 +19,11 @@ export function profileDir(id: PlatformId) {
   return dir;
 }
 
+/** 서버(화면 없는 컴퓨터)에서 실행 중이면 로그인 창도 화면 없이 열고, 폰에서 원격으로 조작해요 */
+export const REMOTE = process.env.REMOTE_BROWSER === "1";
+
 export async function openContext(id: PlatformId, opts: { headless: boolean }) {
+  if (REMOTE) opts = { headless: true };
   const key = `${id}:${opts.headless ? "h" : "w"}`;
   const existing = g.__ctx!.get(id);
   if (existing) {
@@ -36,7 +40,7 @@ export async function openContext(id: PlatformId, opts: { headless: boolean }) {
       ? { executablePath: process.env.BROWSER_PATH }
       : { channel: s.browserChannel || undefined }),
     headless: opts.headless,
-    viewport: opts.headless ? { width: 1280, height: 900 } : null,
+    viewport: opts.headless ? { width: 1100, height: 820 } : null,
     locale: "ko-KR",
     timezoneId: "Asia/Seoul",
     args: ["--disable-blink-features=AutomationControlled"],
@@ -63,4 +67,10 @@ export function currentPageUrl(id: PlatformId) {
   const c = g.__ctx!.get(id);
   const pages = c?.pages() ?? [];
   return pages.length ? pages[pages.length - 1].url() : null;
+}
+
+export function activePage(id: PlatformId) {
+  const c = g.__ctx!.get(id);
+  const pages = c?.pages() ?? [];
+  return pages.length ? pages[pages.length - 1] : null;
 }

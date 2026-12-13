@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { db } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
 import { PLATFORMS } from "@/lib/platforms/registry";
-import { currentPageUrl, isOpen, profileDir } from "@/lib/platforms/browser";
+import { REMOTE, currentPageUrl, isOpen, profileDir } from "@/lib/platforms/browser";
 
 export async function GET() {
   await connection();
@@ -14,6 +14,7 @@ export async function GET() {
   }[];
   const status = Object.fromEntries(rows.map((r) => [r.key.replace("syncStatus_", ""), JSON.parse(r.value)]));
   return NextResponse.json({
+    remote: REMOTE,
     platforms: PLATFORMS.map((p) => ({
       ...p,
       reviewUrl: s[`reviewUrl_${p.id}`] || "",

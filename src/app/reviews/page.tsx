@@ -118,7 +118,10 @@ function ReviewCard({
     if (!text.trim()) return onToast("답글을 먼저 작성해주세요");
     await navigator.clipboard?.writeText(text).catch(() => {});
     await act("save-draft");
-    if (await act("open")) onToast("답글을 복사했어요. PC에 열린 리뷰 페이지에 붙여넣고 등록해주세요");
+    if (await act("open")) {
+      onToast("답글을 복사했어요. 열린 리뷰 페이지에서 붙여넣고 등록해주세요");
+      setTimeout(() => (window.location.href = "/connections"), 900);
+    }
   }
 
   async function copyOnly() {
@@ -182,7 +185,7 @@ function ReviewCard({
           <p className="text-right text-xs text-ink-2">{text.length}자</p>
           <div className="grid grid-cols-2 gap-2">
             <button className="btn" disabled={busy} onClick={copyOnly}>복사하기</button>
-            <button className="btn" disabled={busy || !!r.demo} onClick={copyAndOpen}>복사 + PC에서 리뷰 페이지 열기</button>
+            <button className="btn" disabled={busy || !!r.demo} onClick={copyAndOpen}>복사 + 리뷰 페이지 열기</button>
           </div>
           <button className="btn btn-primary w-full" disabled={busy} onClick={markPosted}>등록했어요 (답변 완료로 표시)</button>
         </div>

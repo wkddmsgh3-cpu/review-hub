@@ -13,9 +13,16 @@ export default function SettingsPage() {
   const [templates, setTemplates] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const clearToast = useCallback(() => setToast(null), []);
+  const [origin, setOrigin] = useState("");
 
   useEffect(() => {
     api<S>("/api/settings").then((d) => {
+      setOrigin(location.origin);
+      const msg = new URLSearchParams(location.search).get("kakao");
+      if (msg) {
+        setToast(msg);
+        history.replaceState(null, "", "/settings");
+      }
       setS(d);
       setTemplates(JSON.parse(d.templates || "[]"));
     });
@@ -107,22 +114,52 @@ export default function SettingsPage() {
           </label>
         </div>
         <button className="btn btn-primary" onClick={() => save({ rankCheckTime: s.rankCheckTime, reviewSyncMinutes: s.reviewSyncMinutes })}>저장</button>
-        <p className="text-xs text-ink-2">PC가 켜져 있고 이 앱이 실행 중일 때만 자동으로 돌아가요.</p>
+        <p className="text-xs text-ink-2">앱이 실행 중일 때만 자동으로 돌아가요 (서버에 올리면 24시간).</p>
       </section>
 
       <section className="card p-4 space-y-3">
-        <h2 className="font-bold">알림 (텔레그램)</h2>
-        <p className="text-sm text-ink-2">
-          매일 순위 리포트와 새 리뷰 알림을 텔레그램으로 받아요. 텔레그램에서 @BotFather로 봇을 만들어 토큰을 받고, 만든 봇에게 아무 말이나 보낸 뒤
-          @userinfobot에게 받은 내 ID를 채팅 ID에 넣어주세요.
-        </p>
-        <label className="block text-sm">봇 토큰<input className="input mt-1" {...field("telegramBotToken")} placeholder="123456:ABC..." /></label>
-        <label className="block text-sm">채팅 ID<input className="input mt-1" {...field("telegramChatId")} placeholder="123456789" /></label>
-        <div className="flex gap-2">
-          <button className="btn btn-primary" onClick={() => save({ telegramBotToken: s.telegramBotToken, telegramChatId: s.telegramChatId })}>저장</button>
+        <h2 className="font-bold">카카오톡 알림</h2>
+        {s.kakaoConnected ? (
+          <div className="flex items-center justify-between rounded-xl bg-green-100 px-3 py-2 text-sm text-green-900">
+            <span>✓ 연결됨. 순위 리포트와 새 리뷰 알림이 카카오톡 &apos;나와의 채팅&apos;으로 와요.</span>
+            <button className="underline" onClick={() => api("/api/kakao/disconnect", { method: "POST" }).then(() => setS({ ...s, kakaoConnected: "" }))}>연결 해제</button>
+          </div>
+        ) : (
+          <details className="rounded-xl bg-bg p-3 text-sm text-ink-2" open>
+            <summary className="cursor-pointer font-semibold text-ink">처음 한 번만 하는 준비 (폰에서도 돼요)</summary>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-5">
+              <li><a className="text-accent underline" href="https://developers.kakao.com" target="_blank" rel="noreferrer">developers.kakao.com</a>에 카카오 계정으로 로그인 → <b>내 애플리케이션 → 애플리케이션 추가하기</b> (앱 이름: 리뷰허브)</li>
+              <li><b>앱 키</b>에서 <b>REST API 키</b>를 복사해 아래 칸에 붙여넣기</li>
+              <li><b>카카오 로그인</b> 메뉴에서 활성화 <b>ON</b>, <b>Redirect URI</b>에 아래 주소를 등록
+                <code className="mt-1 block break-all rounded bg-card px-2 py-1 text-ink">{origin}/api/kakao/callback</code>
+              </li>
+              <li><b>플랫폼 → Web</b>에 사이트 도메인 <code className="rounded bg-card px-1 text-ink">{origin}</code> 등록</li>
+              <li><b>동의항목</b>에서 <b>카카오톡 메시지 전송</b>을 &apos;선택 동의&apos;로 설정</li>
+              <li>아래에서 저장한 뒤 <b>카카오톡 연결하기</b>를 눌러 동의</li>
+            </ol>
+            <p className="mt-2 text-xs">메뉴 이름은 카카오 개발자 사이트 개편에 따라 조금 다를 수 있어요.</p>
+          </details>
+        )}
+        <label className="block text-sm">REST API 키<input className="input mt-1" {...field("kakaoRestKey")} placeholder="영문+숫자 32자리" /></label>
+        <label className="block text-sm">Client Secret <span className="text-ink-2">(카카오 콘솔에서 켰을 때만)</span><input className="input mt-1" {...field("kakaoClientSecret")} /></label>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn" onClick={() => save({ kakaoRestKey: s.kakaoRestKey, kakaoClientSecret: s.kakaoClientSecret })}>저장</button>
+          <a className="btn btn-primary" href="/api/kakao/login" style={{ background: "#FEE500", borderColor: "#FEE500", color: "#191919" }}>카카오톡 연결하기</a>
           <button className="btn" onClick={() => api("/api/notify-test", { method: "POST" }).then(() => setToast("테스트 메시지를 보냈어요")).catch((e) => setToast(e.message))}>테스트 보내기</button>
         </div>
       </section>
+
+      <details className="card p-4">
+        <summary className="cursor-pointer font-bold">텔레그램 알림 (선택)</summary>
+        <div className="mt-3 space-y-3">
+          <p className="text-sm text-ink-2">
+            텔레그램에서 @BotFather로 봇을 만들어 토큰을 받고, 만든 봇에게 아무 말이나 보낸 뒤 @userinfobot에게 받은 내 ID를 채팅 ID에 넣어주세요.
+          </p>
+          <label className="block text-sm">봇 토큰<input className="input mt-1" {...field("telegramBotToken")} placeholder="123456:ABC..." /></label>
+          <label className="block text-sm">채팅 ID<input className="input mt-1" {...field("telegramChatId")} placeholder="123456789" /></label>
+          <button className="btn btn-primary" onClick={() => save({ telegramBotToken: s.telegramBotToken, telegramChatId: s.telegramChatId })}>저장</button>
+        </div>
+      </details>
 
       <section className="card p-4 space-y-3">
         <h2 className="font-bold">답글 템플릿</h2>

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, timeAgo } from "@/lib/client";
 import { PageTitle, Toast } from "@/components/ui";
+import RemoteScreen from "@/components/RemoteScreen";
 
 type P = {
   id: string;
@@ -16,12 +17,16 @@ type P = {
 
 export default function ConnectionsPage() {
   const [list, setList] = useState<P[] | null>(null);
+  const [remote, setRemote] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const clearToast = useCallback(() => setToast(null), []);
 
   const load = useCallback(() => {
-    api<{ platforms: P[] }>("/api/platforms").then((d) => setList(d.platforms)).catch((e) => setToast(e.message));
+    api<{ platforms: P[]; remote: boolean }>("/api/platforms").then((d) => {
+      setList(d.platforms);
+      setRemote(d.remote);
+    }).catch((e) => setToast(e.message));
   }, []);
   useEffect(() => {
     load();
@@ -35,7 +40,7 @@ export default function ConnectionsPage() {
       const r = await api<{ found?: number; added?: number; url?: string }>(`/api/platforms/${id}`, { method: "POST", json: { action } });
       if (action === "sync") setToast(r.found ? `리뷰 ${r.found}개 확인 (새 리뷰 ${r.added}개)` : "리뷰를 자동 인식하지 못했어요. 아래 안내를 봐주세요");
       if (action === "save-url") setToast("리뷰 페이지로 저장했어요");
-      if (action === "login") setToast("PC에 브라우저 창이 열렸어요");
+      if (action === "login") setToast(remote ? "아래에 로그인 화면이 열렸어요" : "PC에 브라우저 창이 열렸어요");
       load();
     } catch (e) {
       setToast((e as Error).message);
@@ -48,8 +53,8 @@ export default function ConnectionsPage() {
     <div>
       <PageTitle title="플랫폼 연결" sub="플랫폼마다 한 번만 로그인하면 돼요" />
       <div className="card mb-4 p-4 text-sm text-ink-2 space-y-1">
-        <p className="font-semibold text-ink">연결 방법 (이 앱을 실행 중인 PC에서 하세요)</p>
-        <p>① <b>로그인 창 열기</b>를 누르면 PC에 브라우저 창이 떠요. 평소처럼 로그인해주세요. 비밀번호는 이 앱에 저장되지 않아요.</p>
+        <p className="font-semibold text-ink">연결 방법</p>
+        <p>① <b>로그인 창 열기</b>를 누르면 {remote ? "이 화면 아래에 로그인 페이지가 보여요. 터치하고 글자를 보내서" : "PC에 브라우저 창이 떠요. 평소처럼"} 로그인해주세요. 비밀번호는 이 앱에 저장되지 않아요.</p>
         <p>② 그 창에서 <b>리뷰 관리 페이지</b>로 이동한 뒤, 여기서 <b>이 페이지를 리뷰 페이지로 저장</b>을 눌러주세요.</p>
         <p>③ <b>창 닫기</b> 후 <b>지금 리뷰 가져오기</b>를 눌러 확인해요. 이후에는 자동으로 가져와요.</p>
       </div>
@@ -88,6 +93,7 @@ export default function ConnectionsPage() {
                 {p.windowOpen && p.currentUrl && (
                   <p className="mt-1 break-all text-xs text-accent">지금 창: {p.currentUrl}</p>
                 )}
+                {remote && p.windowOpen && <RemoteScreen platformId={p.id} onError={setToast} />}
                 <div className="mt-3 flex flex-wrap gap-2">
                   {!p.windowOpen ? (
                     <button className="btn" disabled={!!busy} onClick={() => act(p.id, "login")}>{b("login") ? "여는 중…" : "로그인 창 열기"}</button>

@@ -10,6 +10,13 @@ export type Settings = {
   rankCheckTime: string; // "09:00"
   reviewSyncMinutes: string; // "30"
   telegramBotToken: string;
+  kakaoRestKey: string;
+  kakaoClientSecret: string;
+  kakaoAccessToken: string;
+  kakaoAccessExpires: string;
+  kakaoRefreshToken: string;
+  kakaoConnectedAt: string;
+  appUrl: string; // 카카오 메시지 버튼이 열 주소
   telegramChatId: string;
   browserChannel: string; // chrome | msedge
   templates: string; // JSON string[]
@@ -26,6 +33,13 @@ const DEFAULTS: Settings = {
   rankCheckTime: "09:00",
   reviewSyncMinutes: "30",
   telegramBotToken: "",
+  kakaoRestKey: "",
+  kakaoClientSecret: "",
+  kakaoAccessToken: "",
+  kakaoAccessExpires: "",
+  kakaoRefreshToken: "",
+  kakaoConnectedAt: "",
+  appUrl: "",
   telegramChatId: "",
   browserChannel: process.platform === "win32" ? "msedge" : "chrome",
   templates: JSON.stringify([
@@ -52,7 +66,16 @@ export function saveSettings(patch: Record<string, string>) {
 }
 
 /** 화면에 내려줄 때 비밀값은 가림 */
+const mask = (v: string) => (v ? "••••••" + v.slice(-4) : "");
+
 export function publicSettings() {
   const s = getSettings();
-  return { ...s, telegramBotToken: s.telegramBotToken ? "••••••" + s.telegramBotToken.slice(-4) : "" };
+  const { kakaoAccessToken: _a, kakaoRefreshToken: _r, kakaoAccessExpires: _e, ...rest } = s;
+  void _a; void _r; void _e;
+  return {
+    ...rest,
+    telegramBotToken: mask(s.telegramBotToken),
+    kakaoClientSecret: mask(s.kakaoClientSecret),
+    kakaoConnected: s.kakaoRefreshToken ? "1" : "",
+  };
 }
