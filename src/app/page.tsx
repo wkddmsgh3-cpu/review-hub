@@ -1,69 +1,132 @@
-import Image from "next/image";
+"use client";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { api, timeAgo, type Review } from "@/lib/client";
+import { PlatformBadge, RankDelta, Stars } from "@/components/ui";
+import { PLATFORMS } from "@/lib/platforms/meta";
+
+type Dash = {
+  storeName: string;
+  storeSet: boolean;
+  unanswered: number;
+  low: number;
+  byPlatform: { platform: string; total: number; unanswered: number; avg: number | null }[];
+  week: { c: number; avg: number | null };
+  ranks: { keyword: string; today: number | null; prev: number | null; checked: number }[];
+  recent: Review[];
+};
 
 export default function Home() {
+  const [d, setD] = useState<Dash | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    api<Dash>("/api/dashboard").then(setD).catch((e) => setErr(e.message));
+  }, []);
+
+  if (err) return <p className="text-red-500">{err}</p>;
+  if (!d) return <p className="text-ink-2">불러오는 중…</p>;
+
+  const empty = !d.byPlatform.length && !d.ranks.length;
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="space-y-4">
+      <div>
+        <p className="text-sm text-ink-2">{new Date().toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "long" })}</p>
+        <h1 className="text-2xl font-bold">{d.storeName || "내 가게"} 사장님, 안녕하세요</h1>
+      </div>
+
+      {empty && (
+        <div className="card p-4 space-y-2">
+          <p className="font-semibold">시작하기</p>
+          <ol className="list-decimal pl-5 text-sm text-ink-2 space-y-1">
+            <li className={d.storeSet ? "line-through" : ""}><Link className="text-accent" href="/settings">설정</Link>에서 네이버에 등록된 내 가게 선택</li>
+            <li><Link className="text-accent" href="/ranks">순위</Link>에서 추적할 키워드 추가 (예: 서면 국밥)</li>
+            <li><Link className="text-accent" href="/connections">연결</Link>에서 배달앱마다 로그인하고 리뷰 페이지 저장</li>
+          </ol>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+      )}
+
+      <div className="grid grid-cols-3 gap-3">
+        <Link href="/reviews" className="card p-4">
+          <p className="text-xs text-ink-2">답글 안 단 리뷰</p>
+          <p className="mt-1 text-3xl font-bold tabular-nums">{d.unanswered}</p>
+        </Link>
+        <Link href="/reviews" className="card p-4">
+          <p className="text-xs text-ink-2">그중 별점 3점 이하</p>
+          <p className={`mt-1 text-3xl font-bold tabular-nums ${d.low ? "text-red-500" : ""}`}>{d.low}</p>
+        </Link>
+        <div className="card p-4">
+          <p className="text-xs text-ink-2">최근 7일 평균 별점</p>
+          <p className="mt-1 text-3xl font-bold tabular-nums">{d.week.avg ?? "-"}</p>
+          <p className="text-xs text-ink-2">리뷰 {d.week.c}개</p>
         </div>
-      </main>
+      </div>
+
+      <section className="card p-4">
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="font-bold">오늘 네이버 순위</h2>
+          <Link href="/ranks" className="text-sm text-accent">전체 보기</Link>
+        </div>
+        {d.ranks.length === 0 ? (
+          <p className="text-sm text-ink-2">등록된 키워드가 없어요.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {d.ranks.map((r) => (
+              <li key={r.keyword} className="flex items-center justify-between py-2">
+                <span>{r.keyword}</span>
+                <span className="flex items-center gap-2">
+                  <RankDelta now={r.today} prev={r.prev} />
+                  <span className="font-bold tabular-nums">
+                    {!r.checked ? "확인 전" : r.today ? `${r.today}위` : "50위 밖"}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="card p-4">
+        <h2 className="mb-2 font-bold">플랫폼별 현황</h2>
+        <table className="w-full text-sm">
+          <thead className="text-xs text-ink-2">
+            <tr><th className="py-1 text-left font-normal">플랫폼</th><th className="text-right font-normal">리뷰</th><th className="text-right font-normal">미답변</th><th className="text-right font-normal">평균 별점</th></tr>
+          </thead>
+          <tbody>
+            {PLATFORMS.map((p) => {
+              const b = d.byPlatform.find((x) => x.platform === p.id);
+              return (
+                <tr key={p.id} className="border-t border-line">
+                  <td className="py-2"><PlatformBadge id={p.id} /></td>
+                  <td className="text-right tabular-nums">{b?.total ?? "-"}</td>
+                  <td className={`text-right tabular-nums ${b?.unanswered ? "font-bold" : ""}`}>{b?.unanswered ?? "-"}</td>
+                  <td className="text-right tabular-nums">{b?.avg != null ? Number(b.avg).toFixed(1) : "-"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
+
+      {d.recent.length > 0 && (
+        <section className="card p-4">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="font-bold">최근 리뷰</h2>
+            <Link href="/reviews" className="text-sm text-accent">전체 보기</Link>
+          </div>
+          <ul className="divide-y divide-line">
+            {d.recent.map((r) => (
+              <li key={r.id} className="py-2.5">
+                <div className="flex items-center gap-2">
+                  <PlatformBadge id={r.platform} />
+                  <Stars value={r.rating} />
+                  <span className="ml-auto text-xs text-ink-2">{timeAgo(r.created_at)}</span>
+                </div>
+                <p className="mt-1 line-clamp-2 text-sm">{r.content}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

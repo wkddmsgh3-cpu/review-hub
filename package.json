@@ -3,24 +3,32 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "concurrently -k -n web,worker \"next dev -H 0.0.0.0\" \"tsx watch src/worker.ts\"",
     "build": "next build",
-    "start": "next start",
+    "start": "concurrently -k -n web,worker \"next start -H 0.0.0.0 -p 3000\" \"tsx src/worker.ts\"",
+    "worker": "tsx src/worker.ts",
     "lint": "eslint"
   },
   "dependencies": {
+    "better-sqlite3": "^13.2.0",
     "next": "16.5.1",
+    "node-cron": "^4.6.0",
+    "playwright-core": "^1.66.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^20",
+    "@types/node-cron": "^3.0.11",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "concurrently": "^10.1.0",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }

@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# 앱 데이터 (리뷰, 로그인 세션) - 절대 공유하지 마세요
+/data
+.env*.local
+/review-hub.zip

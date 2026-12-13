@@ -1,36 +1,65 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 리뷰허브
 
-## Getting Started
+배민 · 요기요 · 쿠팡이츠 · 땡겨요 · 네이버 스마트플레이스 리뷰를 한 화면에서 보고 답글을 관리하고,
+네이버 플레이스 키워드 순위를 매일 자동으로 확인하는 **내 가게 전용** 웹앱이에요.
 
-First, run the development server:
+## 기능
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+| 기능 | 상태 |
+|---|---|
+| 네이버 플레이스 키워드 순위 (광고 제외, 가게 위치 기준, 50위까지) | ✅ 동작 |
+| 매일 정해진 시각 순위 자동 확인 + 텔레그램 리포트 | ✅ 동작 |
+| 순위 추이 그래프 · 날짜별 기록 · 상위 5곳 | ✅ 동작 |
+| 리뷰 통합 화면 (플랫폼 · 미답변 · 낮은 별점 필터, 검색) | ✅ 동작 |
+| 답글 작성 · 템플릿 · 복사 · 답변 완료 표시 | ✅ 동작 |
+| 플랫폼 로그인 (PC에서 브라우저 창으로 직접 로그인, 비밀번호 저장 안 함) | ✅ 동작 |
+| 리뷰 자동 수집 (자동 인식 방식) | 🧪 플랫폼별 실제 확인 필요 |
+| 답글을 앱에서 플랫폼에 바로 등록 | 🔜 플랫폼별 기록 파일을 보고 추가 예정 |
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## 설치 (윈도우 PC 기준, 처음 한 번)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. **Node.js 설치**: https://nodejs.org 에서 LTS 버전을 받아 설치해요.
+2. 이 폴더를 PC에 두고, 폴더에서 주소창에 `cmd`를 입력해 명령 프롬프트를 열어요.
+3. 아래를 차례로 입력해요.
+   ```
+   npm install
+   copy .env.example .env.local
+   npm run build
+   npm start
+   ```
+4. PC 브라우저에서 http://localhost:3000 을 열어요.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+다음부터는 `npm start`만 실행하면 돼요. **PC가 켜져 있고 이 창이 열려 있어야** 매일 순위 확인과 리뷰 수집이 자동으로 돌아가요.
 
-## Learn More
+## 처음 설정 순서
 
-To learn more about Next.js, take a look at the following resources:
+1. **설정**: 가게 이름으로 검색해서 내 가게를 선택해요. 순위는 이 가게 위치를 기준으로 검색해요.
+2. **순위**: 추적할 키워드를 추가해요 (예: `서면 국밥`). 추가하자마자 현재 순위를 보여줘요.
+3. **설정 > 알림**: 텔레그램 봇을 연결하면 매일 아침 순위 리포트와 새 리뷰 알림이 와요.
+4. **연결**: 플랫폼마다
+   - `로그인 창 열기` → PC에 뜬 창에서 로그인
+   - 그 창에서 리뷰 관리 화면으로 이동 → `이 페이지를 리뷰 페이지로 저장`
+   - `창 닫기` → `지금 리뷰 가져오기`
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 폰에서 쓰기
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- PC와 폰이 **같은 와이파이**에 있으면 폰에서 `http://<PC의 IP주소>:3000` 으로 접속돼요.
+  (PC의 IP는 명령 프롬프트에서 `ipconfig` → IPv4 주소)
+- 꼭 `.env.local`에 `APP_PASSWORD`를 정해두세요. 가게 손님이 같은 와이파이에 있을 수 있어요.
+- 폰 브라우저 메뉴에서 **홈 화면에 추가**하면 앱처럼 쓸 수 있어요.
 
-## Deploy on Vercel
+## 리뷰를 자동 인식하지 못할 때
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+배달앱들은 공식 API가 없어서, 리뷰 페이지가 불러오는 데이터에서 리뷰를 찾아내는 방식이에요.
+플랫폼마다 데이터 모양이 달라서 처음엔 인식이 안 될 수 있어요. 그럴 땐:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. 연결 화면에서 `로그인 창 열기` → 리뷰 페이지를 열고 → 리뷰에 **답글을 하나 직접 달아보고** → `창 닫기`
+2. `data/captures` 폴더에 생긴 `플랫폼-record-숫자.json` 파일을 Claude에게 보내주세요.
+   (로그인 토큰 등은 가려서 저장되지만, 손님 리뷰 내용은 들어 있어요)
+3. 그 파일을 보고 플랫폼 전용 인식기와 **앱에서 바로 답글 등록** 기능을 만들어요.
+
+## 주의
+
+- `data` 폴더에 리뷰와 로그인 상태가 저장돼요. 다른 사람에게 폴더째 주지 마세요.
+- 자동 접속은 플랫폼 약관상 회색지대예요. 내 가게만, 적당한 간격(기본 30분)으로 사용하세요.
+- 네이버 순위는 검색 위치와 시간에 따라 조금씩 달라질 수 있어요.
