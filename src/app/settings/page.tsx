@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/client";
 import { PageTitle, Toast } from "@/components/ui";
+import UpdateBox from "@/components/UpdateBox";
 
 type S = Record<string, string>;
 type Place = { id: string; name: string; category: string; address: string; x: string; y: string };
@@ -184,6 +185,7 @@ export default function SettingsPage() {
           <option value="chrome">Google Chrome</option>
         </select>
       </section>
+      <UpdateBox onToast={setToast} />
       <Toast msg={toast} onDone={clearToast} />
     </div>
   );

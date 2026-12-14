@@ -10,7 +10,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   const page = activePage(id as PlatformId);
   if (!page) return fail("열린 창이 없어요", 404);
   try {
-    const img = await page.screenshot({ type: "jpeg", quality: 60, timeout: 5000 });
+    const img = await page.screenshot({ type: "jpeg", quality: 55, timeout: 8000, animations: "disabled" });
     return new Response(new Uint8Array(img), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" } });
   } catch (e) {
     return fail(e, 500);

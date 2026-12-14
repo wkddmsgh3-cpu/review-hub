@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { fail } from "@/lib/http";
 import { saveSettings } from "@/lib/settings";
 import { platform, type PlatformId } from "@/lib/platforms/registry";
-import { activePage, closeContext, currentPageUrl } from "@/lib/platforms/browser";
+import { REMOTE, activePage, closeContext, currentPageUrl } from "@/lib/platforms/browser";
 import { openLoginWindow, syncPlatform } from "@/lib/platforms/sync";
 
 /**
@@ -39,14 +39,27 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         // 원격 로그인 창 조작 (x, y 는 화면 대비 비율 0~1)
         const page = activePage(pid);
         if (!page || !input) throw new Error("열린 창이 없어요");
-        const vp = page.viewportSize() ?? { width: 1100, height: 820 };
-        if (input.kind === "click") await page.mouse.click((input.x ?? 0) * vp.width, (input.y ?? 0) * vp.height);
-        else if (input.kind === "type") await page.keyboard.type(input.text ?? "", { delay: 30 });
+        const vp = page.viewportSize() ?? { width: 412, height: 839 };
+        const px = (input.x ?? 0) * vp.width;
+        const py = (input.y ?? 0) * vp.height;
+        const touch = REMOTE;
+        if (input.kind === "click") {
+          if (touch) await page.touchscreen.tap(px, py);
+          else await page.mouse.click(px, py);
+        } else if (input.kind === "type") await page.keyboard.type(input.text ?? "", { delay: 30 });
         else if (input.kind === "key") await page.keyboard.press(input.key ?? "Enter");
-        else if (input.kind === "scroll") await page.mouse.wheel(0, input.dy ?? 400);
-        else if (input.kind === "back") await page.goBack().catch(() => {});
-        else if (input.kind === "goto" && input.text) await page.goto(input.text, { waitUntil: "domcontentloaded" });
-        await page.waitForTimeout(300);
+        else if (input.kind === "scroll") {
+          const dy = input.dy ?? 400;
+          await page.mouse.wheel(0, dy).catch(() => {});
+          await page.evaluate((d) => window.scrollBy(0, d), dy).catch(() => {});
+        } else if (input.kind === "back") await page.goBack().catch(() => {});
+        else if (input.kind === "goto" && input.text) {
+          const u = /^https?:\/\//.test(input.text) ? input.text : `https://${input.text}`;
+          await page.goto(u, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {
+            throw new Error("페이지를 열지 못했어요. 주소를 확인하고 다시 시도해주세요");
+          });
+        }
+        await page.waitForTimeout(400);
         return NextResponse.json({ ok: true, url: page.url() });
       }
       case "sync":

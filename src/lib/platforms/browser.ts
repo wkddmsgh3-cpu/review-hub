@@ -22,6 +22,13 @@ export function profileDir(id: PlatformId) {
 /** 서버(화면 없는 컴퓨터)에서 실행 중이면 로그인 창도 화면 없이 열고, 폰에서 원격으로 조작해요 */
 export const REMOTE = process.env.REMOTE_BROWSER === "1";
 
+export const MOBILE = {
+  viewport: { width: 412, height: 839 },
+  screen: { width: 412, height: 915 },
+  userAgent:
+    "Mozilla/5.0 (Linux; Android 14; SM-S921N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+};
+
 export async function openContext(id: PlatformId, opts: { headless: boolean }) {
   if (REMOTE) opts = { headless: true };
   const key = `${id}:${opts.headless ? "h" : "w"}`;
@@ -40,7 +47,17 @@ export async function openContext(id: PlatformId, opts: { headless: boolean }) {
       ? { executablePath: process.env.BROWSER_PATH }
       : { channel: s.browserChannel || undefined }),
     headless: opts.headless,
-    viewport: opts.headless ? { width: 1100, height: 820 } : null,
+    // 서버(원격)에서는 안드로이드 폰처럼 열어서 사장님 사이트가 모바일 화면으로 보이게 해요
+    ...(REMOTE
+      ? {
+          viewport: MOBILE.viewport,
+          screen: MOBILE.screen,
+          deviceScaleFactor: 2,
+          isMobile: true,
+          hasTouch: true,
+          userAgent: MOBILE.userAgent,
+        }
+      : { viewport: opts.headless ? { width: 1100, height: 820 } : null }),
     locale: "ko-KR",
     timezoneId: "Asia/Seoul",
     args: ["--disable-blink-features=AutomationControlled"],
