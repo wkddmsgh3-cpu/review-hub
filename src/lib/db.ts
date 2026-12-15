@@ -54,7 +54,62 @@ function open() {
       level TEXT NOT NULL,
       message TEXT NOT NULL
     );
+
+    -- 단골 관리: QR 체크인(카카오 로그인)으로 들어온 손님
+    CREATE TABLE IF NOT EXISTS customers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kakao_id TEXT NOT NULL UNIQUE,
+      nickname TEXT,
+      phone TEXT,
+      channel_friend INTEGER NOT NULL DEFAULT 0,
+      marketing_consent INTEGER NOT NULL DEFAULT 0,
+      consent_at TEXT,
+      token TEXT NOT NULL UNIQUE,
+      visit_count INTEGER NOT NULL DEFAULT 0,
+      first_visit TEXT,
+      last_visit TEXT,
+      last_visit_date TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS visits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+      date TEXT NOT NULL,
+      at TEXT NOT NULL,
+      UNIQUE(customer_id, date)
+    );
+    CREATE TABLE IF NOT EXISTS coupon_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL,              -- welcome: 첫 참여 즉시 / revisit: 마지막 방문 N일 뒤 자동 발송
+      days INTEGER NOT NULL DEFAULT 0,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL DEFAULT '',
+      valid_days INTEGER NOT NULL DEFAULT 14,
+      enabled INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS coupons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+      rule_id INTEGER REFERENCES coupon_rules(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      cycle TEXT NOT NULL,             -- 같은 규칙으로 두 번 주지 않기 위한 키 (재방문 쿠폰은 마지막 방문일)
+      issued_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      send_status TEXT NOT NULL DEFAULT 'none', -- none(화면에서 받음) | sent | failed | skipped
+      send_error TEXT,
+      sent_at TEXT,
+      UNIQUE(customer_id, rule_id, cycle)
+    );
+    CREATE INDEX IF NOT EXISTS idx_coupons_issued ON coupons(issued_at DESC);
   `);
+  if (!(db.prepare("SELECT COUNT(*) c FROM coupon_rules").get() as { c: number }).c) {
+    const add = db.prepare("INSERT INTO coupon_rules (kind, days, title, message, valid_days) VALUES (?,?,?,?,?)");
+    add.run("welcome", 0, "첫 방문 감사 쿠폰 (음료 1잔 무료)", "", 30);
+    add.run("revisit", 14, "다시 오시면 1,000원 할인", "{이름}님, {가게}입니다 😊\n지난번 방문 감사했어요. 다시 오시면 쓸 수 있는 쿠폰을 드려요!", 14);
+    add.run("revisit", 28, "오랜만이에요! 2,000원 할인", "{이름}님, {가게}가 보고 싶어요!\n한 달 만에 오시는 분께 드리는 쿠폰이에요.", 14);
+  }
   db.pragma("foreign_keys = ON");
   return db;
 }

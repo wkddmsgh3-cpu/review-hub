@@ -105,3 +105,73 @@ export async function sendKakao(text: string) {
   }
   return true;
 }
+
+/* ───────── 손님용 카카오 로그인 (단골 QR 체크인) ─────────
+ * 사장님 알림용 토큰과 따로 써요. 손님 토큰은 정보만 받고 저장하지 않아요.
+ * 카카오 개발자 콘솔에서 필요한 것: 비즈 앱 전환, 카카오톡 채널 연결(대표 채널 설정),
+ * 동의항목 닉네임·전화번호·카카오톡 채널 추가 상태(plusfriends) 설정.
+ * 대표 채널이 설정돼 있으면 동의 화면에 '채널 추가' 항목이 같이 나와요.
+ */
+export const JOIN_SCOPES = "profile_nickname,phone_number,plusfriends";
+
+export function joinAuthorizeUrl(redirectUri: string, state: string) {
+  const s = getSettings();
+  if (!s.kakaoRestKey) throw new Error("가게 설정이 아직 끝나지 않았어요 (카카오 REST API 키 없음)");
+  const p = new URLSearchParams({
+    client_id: s.kakaoRestKey,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: JOIN_SCOPES,
+    state,
+  });
+  return `${AUTH}/oauth/authorize?${p}`;
+}
+
+export type JoinProfile = { kakaoId: string; nickname: string; phone: string | null; channelFriend: boolean | null };
+
+/** "+82 10-1234-5678" → "01012345678" */
+function koreanPhone(v?: string) {
+  if (!v) return null;
+  const d = v.replace(/[^\d+]/g, "");
+  if (d.startsWith("+82")) return "0" + d.slice(3);
+  return d.replace(/\D/g, "") || null;
+}
+
+export async function joinProfileFromCode(code: string, redirectUri: string): Promise<JoinProfile> {
+  const s = getSettings();
+  const body = new URLSearchParams({ grant_type: "authorization_code", client_id: s.kakaoRestKey, redirect_uri: redirectUri, code });
+  if (s.kakaoClientSecret) body.set("client_secret", s.kakaoClientSecret);
+  const tr = await fetch(`${AUTH}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
+    body,
+  });
+  const tok = (await tr.json()) as TokenResp;
+  if (!tr.ok || !tok.access_token) throw new Error(`카카오 로그인 실패: ${tok.error_description || tok.error || tr.status}`);
+  const auth = { Authorization: `Bearer ${tok.access_token}` };
+
+  const mr = await fetch(`${API}/v2/user/me`, { headers: auth });
+  const me = (await mr.json()) as {
+    id?: number;
+    kakao_account?: { profile?: { nickname?: string }; phone_number?: string };
+  };
+  if (!mr.ok || !me.id) throw new Error(`카카오 사용자 정보를 받지 못했어요 (${mr.status})`);
+
+  let channelFriend: boolean | null = null;
+  if (s.kakaoChannelId) {
+    const cr = await fetch(
+      `${API}/v2/api/talk/channels?channel_ids=${encodeURIComponent(s.kakaoChannelId)}&channel_id_type=channel_public_id`,
+      { headers: auth },
+    );
+    if (cr.ok) {
+      const ch = (await cr.json()) as { channels?: { channel_public_id: string; relation: string }[] };
+      channelFriend = (ch.channels ?? []).some((c) => c.channel_public_id === s.kakaoChannelId && c.relation === "ADDED");
+    }
+  }
+  return {
+    kakaoId: String(me.id),
+    nickname: me.kakao_account?.profile?.nickname || "손님",
+    phone: koreanPhone(me.kakao_account?.phone_number),
+    channelFriend,
+  };
+}

@@ -20,6 +20,14 @@ export type Settings = {
   telegramChatId: string;
   browserChannel: string; // chrome | msedge
   templates: string; // JSON string[]
+  // 단골 관리
+  kakaoChannelId: string; // 카카오톡 채널 프로필 ID (예: _ZeUTxl)
+  couponPin: string; // 직원이 쿠폰을 사용 처리할 때 넣는 매장 PIN
+  solapiApiKey: string;
+  solapiApiSecret: string;
+  solapiPfId: string; // 솔라피에 연동한 카카오 채널의 pfId
+  solapiFrom: string; // 솔라피에 등록한 발신번호 (선택)
+  regularsAutoSend: string; // "1" 이면 재방문 쿠폰 자동 발송
   [k: `reviewUrl_${string}`]: string;
 };
 
@@ -41,6 +49,13 @@ const DEFAULTS: Settings = {
   kakaoConnectedAt: "",
   appUrl: "",
   telegramChatId: "",
+  kakaoChannelId: "",
+  couponPin: "",
+  solapiApiKey: "",
+  solapiApiSecret: "",
+  solapiPfId: "",
+  solapiFrom: "",
+  regularsAutoSend: "",
   browserChannel: process.platform === "win32" ? "msedge" : "chrome",
   templates: JSON.stringify([
     "{닉네임}님, 소중한 리뷰 감사합니다! 맛있게 드셨다니 정말 기쁩니다. 다음에도 정성껏 준비하겠습니다 😊",
@@ -76,6 +91,8 @@ export function publicSettings() {
     ...rest,
     telegramBotToken: mask(s.telegramBotToken),
     kakaoClientSecret: mask(s.kakaoClientSecret),
+    solapiApiSecret: mask(s.solapiApiSecret),
+    couponPin: s.couponPin ? "••••" : "",
     kakaoConnected: s.kakaoRefreshToken ? "1" : "",
   };
 }

@@ -36,6 +36,8 @@ body {
   color: var(--ink);
   font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
   -webkit-tap-highlight-color: transparent;
+  word-break: keep-all; /* 한글이 단어 중간에서 줄바꿈되지 않게 */
+  overflow-wrap: anywhere;
 }
 
 .card {
