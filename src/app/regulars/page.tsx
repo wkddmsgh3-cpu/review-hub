@@ -23,6 +23,9 @@ type Data = {
     solapiPfId: string;
     solapiFrom: string;
     regularsAutoSend: string;
+    privacyOwner: string;
+    privacyContact: string;
+    privacyHosting: string;
     solapiReady: boolean;
     callbackUrl: string;
     origin: string;
@@ -311,6 +314,29 @@ export default function RegularsPage() {
             <button className="btn btn-primary" disabled={busy} onClick={() => post({ action: "save-settings", patch: { kakaoChannelId: setup.kakaoChannelId, couponPin: setup.couponPin } }, "저장했어요")}>
               저장
             </button>
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="font-semibold">개인정보처리방침</h3>
+            <p className="text-ink-2">
+              손님 QR 화면과 카카오 동의항목 신청에 쓰는 페이지예요. 아래를 채우면 방침에 들어가요. 카카오 신청서의 &apos;개인정보처리방침 URL&apos;에는 이 주소를 넣어요.
+            </p>
+            <code className="block break-all rounded bg-bg px-2 py-1 text-ink">{setup.origin}/privacy</code>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <label className="block">보호책임자 이름<input className="input mt-1" placeholder="예: 홍길동 (대표)" {...sf("privacyOwner")} /></label>
+              <label className="block">연락처<input className="input mt-1" placeholder="전화 또는 이메일" {...sf("privacyContact")} /></label>
+              <label className="block">서버 업체<input className="input mt-1" placeholder="예: 네이버클라우드" {...sf("privacyHosting")} /></label>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => post({ action: "save-settings", patch: { privacyOwner: setup.privacyOwner, privacyContact: setup.privacyContact, privacyHosting: setup.privacyHosting } }, "저장했어요")}
+              >
+                저장
+              </button>
+              <a className="btn" href="/privacy" target="_blank">방침 보기</a>
+            </div>
           </div>
 
           <div className="space-y-2">

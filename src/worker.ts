@@ -3,6 +3,7 @@
  *  - 매일 정해진 시간: 네이버 키워드 순위 체크 → 텔레그램으로 리포트
  *  - N분마다: 연결된 배달앱/네이버 리뷰 가져오기 → 새 리뷰가 있으면 알림
  *  - 15분마다 (오전 9시~오후 8시): 단골 재방문 쿠폰 자동 발송
+ *  - 매일 새벽 4시: 2년 넘게 방문하지 않은 단골 회원 정보 삭제
  */
 import cron, { type ScheduledTask } from "node-cron";
 import { db, log } from "./lib/db";
@@ -11,7 +12,7 @@ import { checkAllKeywords, formatRankReport } from "./lib/naver-rank";
 import { notify } from "./lib/notify";
 import { PLATFORMS, platform } from "./lib/platforms/registry";
 import { syncPlatform } from "./lib/platforms/sync";
-import { runRevisitCoupons } from "./lib/regulars";
+import { purgeInactive, runRevisitCoupons } from "./lib/regulars";
 
 let rankTask: ScheduledTask | null = null;
 let syncTask: ScheduledTask | null = null;
@@ -87,3 +88,12 @@ cron.schedule(
   { timezone: "Asia/Seoul" },
 );
 log("worker", "info", "백그라운드 작업 시작");
+
+cron.schedule("10 4 * * *", () => {
+  try {
+    purgeInactive();
+  } catch (e) {
+    log("regulars", "error", String(e));
+  }
+}, { timezone: "Asia/Seoul" });
+purgeInactive();

@@ -103,6 +103,9 @@ export async function GET(req: Request) {
       solapiPfId: s.solapiPfId,
       solapiFrom: s.solapiFrom,
       regularsAutoSend: s.regularsAutoSend,
+      privacyOwner: s.privacyOwner,
+      privacyContact: s.privacyContact,
+      privacyHosting: s.privacyHosting,
       solapiReady: solapiReady(),
       callbackUrl: `${origin}/api/join/callback`,
       origin,
@@ -110,7 +113,7 @@ export async function GET(req: Request) {
   });
 }
 
-const SETTING_KEYS = ["kakaoChannelId", "couponPin", "solapiApiKey", "solapiApiSecret", "solapiPfId", "solapiFrom", "regularsAutoSend"];
+const SETTING_KEYS = ["kakaoChannelId", "couponPin", "solapiApiKey", "solapiApiSecret", "solapiPfId", "solapiFrom", "regularsAutoSend", "privacyOwner", "privacyContact", "privacyHosting"];
 
 export async function POST(req: Request) {
   const body = (await req.json()) as Record<string, unknown>;

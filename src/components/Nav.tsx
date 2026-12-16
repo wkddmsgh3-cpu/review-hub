@@ -14,7 +14,7 @@ const ITEMS = [
 export default function Nav() {
   const path = usePathname();
   // 로그인 화면과 손님용 화면(QR 체크인, 쿠폰, 인쇄용 포스터)에서는 메뉴를 숨겨요
-  if (path === "/login" || /^\/(join|coupon)(\/|$)/.test(path) || path === "/regulars/poster") return null;
+  if (path === "/login" || /^\/(join|coupon|privacy)(\/|$)/.test(path) || path === "/regulars/poster") return null;
   return (
     <nav className="fixed bottom-0 inset-x-0 z-20 border-t border-line bg-card/95 backdrop-blur md:static md:border-t-0 md:border-b">
       <div className="mx-auto flex max-w-3xl justify-around md:justify-start md:gap-1 md:px-4">
