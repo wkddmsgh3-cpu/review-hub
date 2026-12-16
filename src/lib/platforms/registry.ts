@@ -16,7 +16,7 @@ export const PLATFORMS: PlatformInfo[] = [
   { id: "yogiyo", name: "요기요", short: "요기요", color: "#FA0050", homeUrl: "https://ceo.yogiyo.co.kr/" },
   { id: "coupangeats", name: "쿠팡이츠", short: "쿠팡", color: "#1A8CFF", homeUrl: "https://store.coupangeats.com/" },
   { id: "ddangyo", name: "땡겨요", short: "땡겨요", color: "#FF6B00", homeUrl: "https://boss.ddangyo.com/" },
-  { id: "naver", name: "네이버 스마트플레이스", short: "네이버", color: "#03C75A", homeUrl: "https://new.smartplace.naver.com/" },
+  { id: "naver", name: "네이버 스마트플레이스", short: "네이버", color: "#03C75A", homeUrl: "https://nid.naver.com/nidlogin.login?mode=form&url=https%3A%2F%2Fnew.smartplace.naver.com%2F" },
 ];
 
 export function platform(id: string) {
