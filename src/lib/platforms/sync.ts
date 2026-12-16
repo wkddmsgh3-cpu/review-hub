@@ -164,6 +164,7 @@ export async function openLoginWindow(id: PlatformId, url?: string) {
     g.__rec!.delete(id);
   });
   const page = ctx.pages()[0] ?? (await ctx.newPage());
-  await page.goto(url || info.homeUrl, { waitUntil: "domcontentloaded" }).catch(() => {});
+  // 페이지가 다 열릴 때까지 기다리지 않고 바로 돌아가요. 열리는 과정은 원격 화면에서 보여요.
+  void page.goto(url || info.homeUrl, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
   await page.bringToFront().catch(() => {});
 }

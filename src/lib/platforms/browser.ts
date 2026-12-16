@@ -52,7 +52,7 @@ export async function openContext(id: PlatformId, opts: { headless: boolean }) {
       ? {
           viewport: MOBILE.viewport,
           screen: MOBILE.screen,
-          deviceScaleFactor: 2,
+          deviceScaleFactor: 1.5,
           isMobile: true,
           hasTouch: true,
           userAgent: MOBILE.userAgent,
@@ -60,9 +60,33 @@ export async function openContext(id: PlatformId, opts: { headless: boolean }) {
       : { viewport: opts.headless ? { width: 1100, height: 820 } : null }),
     locale: "ko-KR",
     timezoneId: "Asia/Seoul",
-    args: ["--disable-blink-features=AutomationControlled"],
+    args: [
+      "--disable-blink-features=AutomationControlled",
+      // 메모리가 적은 서버용 가벼운 실행 옵션
+      ...(REMOTE
+        ? [
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--disable-extensions",
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--disable-default-apps",
+            "--disable-sync",
+            "--no-first-run",
+            "--mute-audio",
+            "--renderer-process-limit=2",
+            "--js-flags=--max-old-space-size=256",
+          ]
+        : []),
+    ],
   });
   (ctx as unknown as { __key?: string }).__key = key;
+  if (REMOTE) {
+    // 로그인에 필요 없는 동영상·오디오는 받지 않아요
+    await ctx.route("**/*", (route) =>
+      route.request().resourceType() === "media" ? route.abort() : route.continue(),
+    );
+  }
   ctx.on("close", () => {
     if (g.__ctx!.get(id) === ctx) g.__ctx!.delete(id);
   });

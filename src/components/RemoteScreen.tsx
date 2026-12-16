@@ -15,11 +15,17 @@ export default function RemoteScreen({ platformId, onError }: { platformId: stri
   const imgRef = useRef<HTMLImageElement>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
 
-  useEffect(() => {
-    const t = setInterval(() => {
+  // 이전 화면이 도착(또는 실패)한 뒤 잠깐 쉬고 다음 화면을 요청해서 요청이 밀리지 않게 해요
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleNext = (ms = 1000) => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
       if (document.visibilityState === "visible") setTick((n) => n + 1);
-    }, 1200);
-    return () => clearInterval(t);
+      else scheduleNext(2000);
+    }, ms);
+  };
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
   }, []);
 
   async function send(input: Record<string, unknown>) {
@@ -68,13 +74,23 @@ export default function RemoteScreen({ platformId, onError }: { platformId: stri
       </div>
 
       <div className="relative mx-auto w-fit overflow-hidden rounded-2xl border-4 border-ink/80 bg-white">
-        {!loaded && <p className="absolute inset-0 grid place-items-center text-sm text-ink-2">불러오는 중…</p>}
+        {!loaded && (
+          <p className="absolute inset-0 grid place-items-center px-6 text-center text-sm text-ink-2">
+            서버에서 브라우저를 켜는 중이에요.
+            <br />
+            처음에는 20~40초 걸릴 수 있어요.
+          </p>
+        )}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           ref={imgRef}
           src={`/api/platforms/${platformId}/screen?t=${tick}`}
           alt="원격 휴대폰 화면. 누르면 터치, 위아래로 밀면 스크롤"
-          onLoad={() => setLoaded(true)}
+          onLoad={() => {
+            setLoaded(true);
+            scheduleNext(busy ? 300 : 1000);
+          }}
+          onError={() => scheduleNext(1500)}
           onPointerDown={onDown}
           onPointerUp={onUp}
           draggable={false}
