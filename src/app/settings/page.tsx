@@ -130,12 +130,12 @@ export default function SettingsPage() {
             <summary className="cursor-pointer font-semibold text-ink">처음 한 번만 하는 준비 (폰에서도 돼요)</summary>
             <ol className="mt-2 list-decimal space-y-1.5 pl-5">
               <li><a className="text-accent underline" href="https://developers.kakao.com" target="_blank" rel="noreferrer">developers.kakao.com</a>에 카카오 계정으로 로그인 → <b>내 애플리케이션 → 애플리케이션 추가하기</b> (앱 이름: 리뷰허브)</li>
-              <li><b>앱 키</b>에서 <b>REST API 키</b>를 복사해 아래 칸에 붙여넣기</li>
-              <li><b>카카오 로그인</b> 메뉴에서 활성화 <b>ON</b>, <b>Redirect URI</b>에 아래 주소를 등록
+              <li><b>[앱] → [플랫폼 키] → [REST API 키]</b>에서 키를 복사해 아래 칸에 붙여넣기</li>
+              <li><b>[카카오 로그인] → [사용 설정]</b>의 상태를 <b>ON</b>, <b>[앱] → [플랫폼 키] → [REST API 키]</b>의 <b>리다이렉트 URI</b>에 아래 주소를 등록
                 <code className="mt-1 block break-all rounded bg-card px-2 py-1 text-ink">{origin}/api/kakao/callback</code>
               </li>
               <li><b>플랫폼 → Web</b>에 사이트 도메인 <code className="rounded bg-card px-1 text-ink">{origin}</code> 등록</li>
-              <li><b>동의항목</b>에서 <b>카카오톡 메시지 전송</b>을 &apos;선택 동의&apos;로 설정</li>
+              <li><b>[카카오 로그인] → [동의항목]</b>에서 <b>카카오톡 메시지 전송</b>을 &apos;선택 동의&apos;로 설정</li>
               <li>아래에서 저장한 뒤 <b>카카오톡 연결하기</b>를 눌러 동의</li>
             </ol>
             <p className="mt-2 text-xs">메뉴 이름은 카카오 개발자 사이트 개편에 따라 조금 다를 수 있어요.</p>

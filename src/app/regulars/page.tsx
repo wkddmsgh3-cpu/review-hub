@@ -23,6 +23,9 @@ type Data = {
     solapiPfId: string;
     solapiFrom: string;
     regularsAutoSend: string;
+    privacyOwner: string;
+    privacyContact: string;
+    privacyHosting: string;
     solapiReady: boolean;
     callbackUrl: string;
     origin: string;
@@ -288,13 +291,14 @@ export default function RegularsPage() {
               <li>
                 <a className="text-accent underline" href="https://business.kakao.com" target="_blank" rel="noreferrer">카카오비즈니스</a>에서 가게 카카오톡 채널을 만들고 <b>비즈니스 채널</b>로 신청해요 (사업자등록증, 심사 3~5일)
               </li>
-              <li>설정 메뉴의 카카오톡 알림에서 만든 카카오 개발자 앱을 그대로 써요. 앱 설정에서 사업자 정보를 넣어 <b>비즈 앱</b>으로 바꿔요</li>
-              <li>앱의 <b>추가 기능 신청 → 카카오톡 채널 연결</b>로 가게 채널을 연결하고, <b>대표 채널</b>로 지정해요 (그래야 동의 화면에 &apos;채널 추가&apos;가 같이 나와요)</li>
+              <li>설정 메뉴의 카카오톡 알림에서 만든 카카오 개발자 앱을 그대로 써요. <b>[앱] → [일반] → [비즈니스 정보] → [사업자 정보 등록]</b>으로 <b>비즈 앱</b>으로 바꿔요 (채널과 같은 사업자 정보로)</li>
+              <li><b>[앱] → [추가 기능 신청]</b>에서 &apos;카카오톡 채널 연결&apos;과 &apos;개인정보 동의항목&apos;(전화번호)을 각각 신청해요 (심사 3~5일)</li>
+              <li>채널 연결이 승인되면 <b>[카카오 로그인] → [동의항목] → [대표 채널]</b>에서 가게 채널을 지정해요 (그래야 동의 화면에 &apos;채널 추가&apos;가 같이 나와요)</li>
               <li>
-                <b>동의항목</b>에서 닉네임, <b>카카오계정(전화번호)</b>, <b>카카오톡 채널 추가 상태 및 내역</b>을 켜요. 전화번호는 &apos;추가 개인정보 동의항목 신청&apos; 심사가 필요해요
+                <b>[카카오 로그인] → [동의항목]</b>에서 닉네임, <b>카카오톡 채널 추가 상태 및 내역</b>, <b>카카오계정(전화번호)</b>을 켜요 (전화번호는 심사 승인 뒤에 켤 수 있어요)
               </li>
               <li>
-                <b>Redirect URI</b>에 이 주소를 추가해요
+                <b>[앱] → [플랫폼 키] → [REST API 키]</b>의 <b>리다이렉트 URI</b>에 이 주소를 추가해요 (기존 주소는 그대로 두기)
                 <code className="mt-1 block break-all rounded bg-bg px-2 py-1 text-ink">{setup.callbackUrl}</code>
               </li>
             </ol>
@@ -310,6 +314,29 @@ export default function RegularsPage() {
             <button className="btn btn-primary" disabled={busy} onClick={() => post({ action: "save-settings", patch: { kakaoChannelId: setup.kakaoChannelId, couponPin: setup.couponPin } }, "저장했어요")}>
               저장
             </button>
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="font-semibold">개인정보처리방침</h3>
+            <p className="text-ink-2">
+              손님 QR 화면과 카카오 동의항목 신청에 쓰는 페이지예요. 아래를 채우면 방침에 들어가요. 카카오 신청서의 &apos;개인정보처리방침 URL&apos;에는 이 주소를 넣어요.
+            </p>
+            <code className="block break-all rounded bg-bg px-2 py-1 text-ink">{setup.origin}/privacy</code>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <label className="block">보호책임자 이름<input className="input mt-1" placeholder="예: 홍길동 (대표)" {...sf("privacyOwner")} /></label>
+              <label className="block">연락처<input className="input mt-1" placeholder="전화 또는 이메일" {...sf("privacyContact")} /></label>
+              <label className="block">서버 업체<input className="input mt-1" placeholder="예: 네이버클라우드" {...sf("privacyHosting")} /></label>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => post({ action: "save-settings", patch: { privacyOwner: setup.privacyOwner, privacyContact: setup.privacyContact, privacyHosting: setup.privacyHosting } }, "저장했어요")}
+              >
+                저장
+              </button>
+              <a className="btn" href="/privacy" target="_blank">방침 보기</a>
+            </div>
           </div>
 
           <div className="space-y-2">

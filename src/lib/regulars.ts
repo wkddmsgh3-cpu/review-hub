@@ -255,6 +255,14 @@ export function redeem(code: string, opts: { pin?: string; owner?: boolean }) {
   return db().prepare("SELECT * FROM coupons WHERE id = ?").get(c.id) as Coupon;
 }
 
+/** 마지막 방문 후 2년이 지난 회원은 삭제 (개인정보처리방침의 보유 기간). 방문·쿠폰 기록도 함께 지워져요 */
+export function purgeInactive() {
+  const cutoff = kstDatePlus(-730);
+  const r = db().prepare("DELETE FROM customers WHERE COALESCE(last_visit_date, substr(created_at, 1, 10)) < ?").run(cutoff);
+  if (r.changes) log("regulars", "info", `2년 넘게 방문하지 않은 회원 ${r.changes}명 정보를 삭제했어요`);
+  return r.changes;
+}
+
 export function maskPhone(p: string | null) {
   if (!p) return "";
   return p.length >= 10 ? `${p.slice(0, 3)}-****-${p.slice(-4)}` : "****";
