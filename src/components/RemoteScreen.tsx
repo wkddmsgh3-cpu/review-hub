@@ -6,7 +6,19 @@ import { api } from "@/lib/client";
  * 서버 안에서 휴대폰처럼 열린 브라우저 화면을 보고 조작해요.
  * 누르면 터치, 위아래로 밀면 스크롤. 글자는 아래 입력칸으로 보내요.
  */
-export default function RemoteScreen({ platformId, onError }: { platformId: string; onError: (m: string) => void }) {
+export default function RemoteScreen({
+  platformId,
+  onError,
+  onRestart,
+}: {
+  platformId: string;
+  onError: (m: string) => void;
+  onRestart?: () => void;
+}) {
+  const [fails, setFails] = useState(0);
+  const [problem, setProblem] = useState("");
+  const [since] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const [tick, setTick] = useState(0);
   const [text, setText] = useState("");
   const [url, setUrl] = useState("");
@@ -79,6 +91,25 @@ export default function RemoteScreen({ platformId, onError }: { platformId: stri
             서버에서 브라우저를 켜는 중이에요.
             <br />
             처음에는 20~40초 걸릴 수 있어요.
+            {fails > 0 && (
+              <>
+                <br />
+                <span className="text-xs">({Math.round((now - since) / 1000)}초 지남)</span>
+              </>
+            )}
+            {problem && (
+              <>
+                <br />
+                <br />
+                <span className="text-xs text-red-600">{problem}</span>
+              </>
+            )}
+            {(problem || fails >= 20) && onRestart && (
+              <>
+                <br />
+                <button className="btn mt-3" onClick={onRestart}>창 닫고 다시 열기</button>
+              </>
+            )}
           </p>
         )}
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -88,9 +119,22 @@ export default function RemoteScreen({ platformId, onError }: { platformId: stri
           alt="원격 휴대폰 화면. 누르면 터치, 위아래로 밀면 스크롤"
           onLoad={() => {
             setLoaded(true);
+            setFails(0);
+            setProblem("");
             scheduleNext(busy ? 300 : 1000);
           }}
-          onError={() => scheduleNext(1500)}
+          onError={() => {
+            setNow(Date.now());
+            const n = fails + 1;
+            setFails(n);
+            // 몇 번 실패하면 서버가 알려주는 이유를 가져와서 보여줘요
+            if (n % 3 === 0)
+              fetch(`/api/platforms/${platformId}/screen?t=e${n}`)
+                .then((r) => (r.ok ? "" : r.json().then((j: { error?: string }) => j.error ?? `오류 ${r.status}`)))
+                .then((m) => setProblem(m))
+                .catch(() => setProblem("서버에 연결할 수 없어요"));
+            scheduleNext(1500);
+          }}
           onPointerDown={onDown}
           onPointerUp={onUp}
           draggable={false}

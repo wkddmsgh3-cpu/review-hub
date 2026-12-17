@@ -93,7 +93,14 @@ export default function ConnectionsPage() {
                 {p.windowOpen && p.currentUrl && (
                   <p className="mt-1 break-all text-xs text-accent">지금 창: {p.currentUrl}</p>
                 )}
-                {remote && p.windowOpen && <RemoteScreen platformId={p.id} onError={setToast} />}
+                {remote && p.windowOpen && <RemoteScreen
+                    platformId={p.id}
+                    onError={setToast}
+                    onRestart={async () => {
+                      await api(`/api/platforms/${p.id}`, { method: "POST", json: { action: "close" } }).catch(() => {});
+                      await act(p.id, "login");
+                    }}
+                  />}
                 <div className="mt-3 flex flex-wrap gap-2">
                   {!p.windowOpen ? (
                     <button className="btn" disabled={!!busy} onClick={() => act(p.id, "login")}>{b("login") ? "여는 중…" : "로그인 창 열기"}</button>
