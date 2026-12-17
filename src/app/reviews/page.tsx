@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, timeAgo, type Review } from "@/lib/client";
 import { PageTitle, PlatformBadge, Stars, Toast } from "@/components/ui";
-import { PLATFORMS } from "@/lib/platforms/meta";
+import { PLATFORMS, platform } from "@/lib/platforms/meta";
 
 type Resp = { reviews: Review[]; demo: number };
 
@@ -13,6 +13,7 @@ export default function ReviewsPage() {
   const [q, setQ] = useState("");
   const [data, setData] = useState<Resp | null>(null);
   const [templates, setTemplates] = useState<string[]>([]);
+  const [reviewUrls, setReviewUrls] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<string | null>(null);
   const clearToast = useCallback(() => setToast(null), []);
 
@@ -25,7 +26,10 @@ export default function ReviewsPage() {
     load();
   }, [load]);
   useEffect(() => {
-    api<{ templates: string }>("/api/settings").then((s) => setTemplates(JSON.parse(s.templates || "[]")));
+    api<Record<string, string>>("/api/settings").then((s) => {
+      setTemplates(JSON.parse(s.templates || "[]"));
+      setReviewUrls(Object.fromEntries(PLATFORMS.map((p) => [p.id, s[`reviewUrl_${p.id}`] || ""])));
+    });
   }, []);
 
   async function demo(on: boolean) {
@@ -74,7 +78,7 @@ export default function ReviewsPage() {
       ) : (
         <ul className="space-y-3">
           {data.reviews.map((r) => (
-            <ReviewCard key={r.id} r={r} templates={templates} onChange={load} onToast={setToast} />
+            <ReviewCard key={r.id} r={r} templates={templates} ownerUrl={reviewUrls[r.platform] || platform(r.platform)?.ownerUrl || ""} onChange={load} onToast={setToast} />
           ))}
         </ul>
       )}
@@ -86,11 +90,13 @@ export default function ReviewsPage() {
 function ReviewCard({
   r,
   templates,
+  ownerUrl,
   onChange,
   onToast,
 }: {
   r: Review;
   templates: string[];
+  ownerUrl: string;
   onChange: () => void;
   onToast: (m: string) => void;
 }) {
@@ -114,14 +120,18 @@ function ReviewCard({
     }
   }
 
-  async function copyAndOpen() {
+  /**
+   * 답글을 복사하고 사장님 폰에서 플랫폼 사장님 화면을 바로 열어요.
+   * 아이폰은 버튼을 누른 그 순간에만 복사·새 창을 허용해서, 기다리는 작업(저장)은 그 뒤에 해요.
+   */
+  function copyAndOpenApp() {
     if (!text.trim()) return onToast("답글을 먼저 작성해주세요");
-    await navigator.clipboard?.writeText(text).catch(() => {});
-    await act("save-draft");
-    if (await act("open")) {
-      onToast("답글을 복사했어요. 열린 리뷰 페이지에서 붙여넣고 등록해주세요");
-      setTimeout(() => (window.location.href = "/connections"), 900);
-    }
+    try {
+      navigator.clipboard?.writeText(text).catch(() => {});
+    } catch {}
+    if (ownerUrl) window.open(ownerUrl, "_blank", "noopener");
+    onToast("답글을 복사했어요. 열린 화면에서 리뷰를 찾아 붙여넣고 등록한 뒤, 여기서 '등록했어요'를 눌러주세요");
+    void act("save-draft");
   }
 
   async function copyOnly() {
@@ -185,7 +195,7 @@ function ReviewCard({
           <p className="text-right text-xs text-ink-2">{text.length}자</p>
           <div className="grid grid-cols-2 gap-2">
             <button className="btn" disabled={busy} onClick={copyOnly}>복사하기</button>
-            <button className="btn" disabled={busy || !!r.demo} onClick={copyAndOpen}>복사 + 리뷰 페이지 열기</button>
+            <button className="btn" disabled={busy} onClick={copyAndOpenApp}>복사 + {platform(r.platform)?.short} 사장님 열기</button>
           </div>
           <button className="btn btn-primary w-full" disabled={busy} onClick={markPosted}>등록했어요 (답변 완료로 표시)</button>
         </div>
