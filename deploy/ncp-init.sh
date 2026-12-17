@@ -7,7 +7,7 @@ mkdir -p /opt
 printf 'APP_PASSWORD=%s\nREPO_URL=%s\n' "$APP_PASSWORD" "$REPO_URL" > /root/review-hub-install.env
 
 cat > /opt/review-hub-install.sh <<'EOS'
-set -euxo pipefail
+set -euo pipefail
 exec >> /var/log/review-hub-setup.log 2>&1
 source /root/review-hub-install.env
 APP_DIR=/opt/review-hub

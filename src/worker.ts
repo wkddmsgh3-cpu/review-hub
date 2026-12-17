@@ -11,13 +11,14 @@ import { getSettings } from "./lib/settings";
 import { checkAllKeywords, formatRankReport } from "./lib/naver-rank";
 import { notify } from "./lib/notify";
 import { PLATFORMS, platform } from "./lib/platforms/registry";
-import { syncPlatform } from "./lib/platforms/sync";
+import { BrowserBusyError, syncPlatform } from "./lib/platforms/sync";
 import { purgeInactive, runRevisitCoupons } from "./lib/regulars";
 
 let rankTask: ScheduledTask | null = null;
 let syncTask: ScheduledTask | null = null;
 let lastConfig = "";
 let syncing = false;
+let retryTimer: NodeJS.Timeout | null = null;
 
 async function runRanks() {
   const rows = await checkAllKeywords();
@@ -27,6 +28,7 @@ async function runRanks() {
 async function runSync() {
   if (syncing) return;
   syncing = true;
+  let busy = false;
   try {
     const s = getSettings() as Record<string, string>;
     const newOnes: string[] = [];
@@ -35,8 +37,13 @@ async function runSync() {
       try {
         const r = await syncPlatform(p.id);
         if (r.added > 0) newOnes.push(`${p.short} ${r.added}개`);
-      } catch {
-        /* 로그에 기록됨 */
+      } catch (e) {
+        // 로그인 창이 열려 있으면 수집을 미루고, 1분 뒤 다시 시도해요 (창이 닫히면 이어서 수집)
+        if (e instanceof BrowserBusyError) {
+          busy = true;
+          break;
+        }
+        /* 그 밖의 오류는 로그에 기록됨 */
       }
     }
     if (newOnes.length) {
@@ -52,6 +59,12 @@ async function runSync() {
     }
   } finally {
     syncing = false;
+    if (busy && !retryTimer) {
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        void runSync().catch((e) => log("sync", "error", String(e)));
+      }, 60_000);
+    }
   }
 }
 

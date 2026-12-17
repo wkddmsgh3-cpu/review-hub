@@ -9,7 +9,7 @@ APP_PASSWORD="여기에-앱-비밀번호"
 REPO_URL="https://github.com/wkddmsgh3-cpu/review-hub.git"
 # ─────────────────────────────────────────────────────────────
 
-set -euxo pipefail
+set -euo pipefail
 exec > >(tee -a /var/log/review-hub-setup.log) 2>&1
 export DEBIAN_FRONTEND=noninteractive
 APP_DIR=/opt/review-hub

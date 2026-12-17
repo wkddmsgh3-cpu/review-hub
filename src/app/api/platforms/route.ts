@@ -2,11 +2,16 @@ import { NextResponse, connection } from "next/server";
 import fs from "node:fs";
 import { db } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
+import { guardRemoteApi } from "@/lib/request-guard";
 import { PLATFORMS } from "@/lib/platforms/registry";
-import { REMOTE, currentPageUrl, isOpen, profileDir } from "@/lib/platforms/browser";
+import { REMOTE, profileDir } from "@/lib/platforms/browser";
+import { displayUrl } from "@/lib/platforms/guard";
+import { getSession, statusOf } from "@/lib/platforms/remote";
 
-export async function GET() {
+export async function GET(req: Request) {
   await connection();
+  const denied = await guardRemoteApi(req, { mutating: false });
+  if (denied) return denied;
   const s = getSettings() as Record<string, string>;
   const rows = db().prepare("SELECT key, value FROM settings WHERE key LIKE 'syncStatus_%'").all() as {
     key: string;
@@ -17,10 +22,10 @@ export async function GET() {
     remote: REMOTE,
     platforms: PLATFORMS.map((p) => ({
       ...p,
-      reviewUrl: s[`reviewUrl_${p.id}`] || "",
+      reviewUrl: displayUrl(s[`reviewUrl_${p.id}`]) || "",
       hasProfile: fs.readdirSync(profileDir(p.id)).length > 0,
-      windowOpen: isOpen(p.id),
-      currentUrl: currentPageUrl(p.id),
+      windowOpen: !!getSession(p.id),
+      currentUrl: statusOf(p.id).open ? (statusOf(p.id) as { url: string | null }).url : null,
       lastSync: status[p.id] ?? null,
     })),
   });

@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { db, nowIso } from "@/lib/db";
 import { fail } from "@/lib/http";
-import { getSettings } from "@/lib/settings";
-import { openLoginWindow } from "@/lib/platforms/sync";
+import { startLogin } from "@/lib/platforms/remote";
 import type { PlatformId } from "@/lib/platforms/registry";
 
 type Row = { id: string; platform: PlatformId; demo: number };
@@ -10,11 +9,12 @@ type Row = { id: string; platform: PlatformId; demo: number };
 /**
  * action:
  *  - save-draft: 답글 초안 저장
- *  - open: PC에서 해당 플랫폼 리뷰 페이지를 열기 (답글은 앱에서 복사해 붙여넣기)
+ *  - open: 해당 플랫폼 로그인 창 열기 (연결 화면과 같은 보호·잠금 적용)
  *  - mark-posted: 등록 완료로 표시 (다음 동기화 때 플랫폼의 실제 답글로 덮어써짐)
  *  - reset: 미답변으로 되돌리기
  */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  if (!sameOriginOk(req)) return fail("허용되지 않은 요청이에요", 403);
   const { id } = await ctx.params;
   const body = (await req.json()) as { action: string; text?: string };
   const row = db().prepare("SELECT id, platform, demo FROM reviews WHERE id = ?").get(id) as Row | undefined;
@@ -26,8 +26,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         break;
       case "open": {
         if (row.demo) throw new Error("샘플 리뷰라서 실제 플랫폼 페이지가 없어요");
-        const url = getSettings()[`reviewUrl_${row.platform}`];
-        await openLoginWindow(row.platform, url || undefined);
+        startLogin(row.platform);
         break;
       }
       case "mark-posted":
@@ -45,4 +44,17 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   } catch (e) {
     return fail(e);
   }
+}
+
+function sameOriginOk(req: Request) {
+  const origin = req.headers.get("origin");
+  const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
+  if (origin) {
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
+  return req.headers.get("sec-fetch-site") !== "cross-site";
 }

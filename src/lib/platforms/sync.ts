@@ -3,58 +3,40 @@ import path from "node:path";
 import type { Page, Response } from "playwright-core";
 import { DATA_DIR, db, log, nowIso } from "../db";
 import { getSettings } from "../settings";
-import { closeContext, isOpen, openContext } from "./browser";
+import { closeOrKill, launchContext } from "./browser";
 import { extractReviews, type ExtractedReview } from "./extract";
+import { checkNavigation, safeMessage } from "./guard";
+import { forget, readLock, releaseLock, remember, tryAcquire } from "./lock";
 import { platform, type PlatformId } from "./registry";
 
 const CAPTURE_DIR = path.join(DATA_DIR, "captures");
+/** 원본 응답 저장은 기본 꺼짐. 전용 인식기를 만들 때만 .env.local 에 CAPTURE_RAW=1 을 잠깐 켜요 */
+const CAPTURE_RAW = process.env.CAPTURE_RAW === "1";
 
-type Captured = { method: string; url: string; status: number; requestBody?: string; body?: unknown };
-
-/** 기록 파일에 토큰/세션 같은 값이 남지 않도록 주소의 민감한 파라미터를 가림 */
-function redactUrl(u: string) {
-  try {
-    const url = new URL(u);
-    for (const k of [...url.searchParams.keys()])
-      if (/token|auth|session|key|secret|sig|password|pw/i.test(k)) url.searchParams.set(k, "***");
-    return url.toString();
-  } catch {
-    return u;
-  }
+export class BrowserBusyError extends Error {
+  code = "BUSY" as const;
 }
 
-function redactBody(s: string | null) {
-  if (!s) return undefined;
-  return s.replace(/("?(?:password|passwd|pw|token|accessToken|refreshToken|secret)"?\s*[:=]\s*)"?[^",&}]*"?/gi, '$1"***"');
-}
-
-async function captureResponse(res: Response): Promise<Captured | null> {
-  const req = res.request();
-  const type = req.resourceType();
+/** 리뷰 인식용으로만 응답 본문(JSON)을 메모리에서 읽어요. 요청 본문·헤더·쿠키는 읽지 않아요 */
+async function readJson(res: Response): Promise<{ url: string; body: unknown } | null> {
+  const type = res.request().resourceType();
   if (type !== "xhr" && type !== "fetch") return null;
-  const ct = res.headers()["content-type"] || "";
-  let body: unknown;
-  if (ct.includes("json")) {
-    try {
-      body = await res.json();
-    } catch {
-      body = undefined;
-    }
+  if (!(res.headers()["content-type"] || "").includes("json")) return null;
+  try {
+    return { url: res.url(), body: await res.json() };
+  } catch {
+    return null;
   }
-  return {
-    method: req.method(),
-    url: redactUrl(req.url()),
-    status: res.status(),
-    requestBody: req.method() !== "GET" ? redactBody(req.postData()) : undefined,
-    body,
-  };
 }
 
-function saveCapture(id: PlatformId, name: string, items: Captured[]) {
-  fs.mkdirSync(CAPTURE_DIR, { recursive: true });
-  const file = path.join(CAPTURE_DIR, `${id}-${name}.json`);
-  fs.writeFileSync(file, JSON.stringify({ platform: id, savedAt: nowIso(), requests: items }, null, 1));
-  return file;
+function saveRawCapture(id: PlatformId, items: { url: string; body: unknown }[]) {
+  fs.mkdirSync(CAPTURE_DIR, { recursive: true, mode: 0o700 });
+  const file = path.join(CAPTURE_DIR, `${id}-last-sync.json`);
+  const safe = items.map((c) => {
+    const u = new URL(c.url);
+    return { url: `${u.origin}${u.pathname}`, body: c.body };
+  });
+  fs.writeFileSync(file, JSON.stringify({ platform: id, savedAt: nowIso(), responses: safe }, null, 1), { mode: 0o600 });
 }
 
 function upsertReviews(id: PlatformId, list: ExtractedReview[]) {
@@ -89,7 +71,7 @@ async function autoScroll(page: Page, rounds = 4) {
   }
 }
 
-export type SyncResult = { platform: PlatformId; found: number; added: number; captureFile?: string };
+export type SyncResult = { platform: PlatformId; found: number; added: number };
 
 /** 저장된 로그인 상태로 리뷰 페이지를 열고, 페이지가 불러오는 데이터에서 리뷰를 수집 */
 export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
@@ -97,19 +79,34 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
   if (!info) throw new Error("알 수 없는 플랫폼");
   const reviewUrl = getSettings()[`reviewUrl_${id}`];
   if (!reviewUrl) throw new Error(`${info.name}: 연결 화면에서 리뷰 페이지를 먼저 저장해주세요`);
-  if (isOpen(id)) throw new Error(`${info.name}: 로그인 창이 열려 있어요. 창을 닫은 뒤 다시 시도해주세요`);
+  const nav = checkNavigation(id, reviewUrl);
+  if (!nav.ok) throw new Error(`${info.name}: 저장된 리뷰 페이지 주소를 쓸 수 없어요 (${nav.reason}). 다시 저장해주세요`);
 
-  const ctx = await openContext(id, { headless: true });
-  const captured: Captured[] = [];
+  // 서버 전체 브라우저 1개: 로그인 창이나 다른 수집이 쓰는 중이면 기다리지 않고 BUSY
+  const owner = `sync:${process.pid}:${id}:${Date.now()}`;
+  if (!tryAcquire(owner, id, "sync")) {
+    const busy = readLock();
+    throw new BrowserBusyError(
+      busy?.purpose === "login"
+        ? `${info.name}: 로그인 창이 열려 있어서 수집을 미뤘어요. 창을 닫으면 다시 가져와요`
+        : `${info.name}: 다른 수집이 진행 중이에요`,
+    );
+  }
+  remember(owner);
+
+  const captured: { url: string; body: unknown }[] = [];
   const pending: Promise<void>[] = [];
+  let ctx;
   try {
+    ctx = await launchContext(id, { headless: true });
     const page = await ctx.newPage();
     page.on("response", (res) => {
-      pending.push(captureResponse(res).then((c) => void (c && captured.push(c))).catch(() => {}));
+      pending.push(readJson(res).then((c) => void (c && captured.push(c))).catch(() => {}));
     });
-    await page.goto(reviewUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
+    await page.goto(nav.url.toString(), { waitUntil: "domcontentloaded", timeout: 45000 });
     await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
-    if (/login|signin|auth/i.test(new URL(page.url()).pathname + new URL(page.url()).hostname)) {
+    const now = new URL(page.url());
+    if (/login|signin|auth/i.test(now.pathname + now.hostname)) {
       throw new Error(`${info.name}: 로그인이 풀렸어요. 연결 화면에서 다시 로그인해주세요`);
     }
     await autoScroll(page);
@@ -118,21 +115,22 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
     const seen = new Map<string, ExtractedReview>();
     for (const c of captured) for (const r of extractReviews(c.body)) seen.set(r.extId, r);
     const list = [...seen.values()];
-    const captureFile = saveCapture(id, "last-sync", captured);
+    if (CAPTURE_RAW) saveRawCapture(id, captured);
     const added = upsertReviews(id, list);
-    if (list.length === 0) {
-      log("sync", "warn", `${info.name}: 리뷰를 자동 인식하지 못했어요. 기록 파일: ${captureFile}`);
-    } else {
-      log("sync", "info", `${info.name}: 리뷰 ${list.length}개 확인, 새 리뷰 ${added}개`);
-    }
+    if (list.length === 0) log("sync", "warn", `${info.name}: 리뷰를 자동 인식하지 못했어요`);
+    else log("sync", "info", `${info.name}: 리뷰 ${list.length}개 확인, 새 리뷰 ${added}개`);
     saveSettingsStatus(id, list.length ? "ok" : "empty");
-    return { platform: id, found: list.length, added, captureFile };
+    return { platform: id, found: list.length, added };
   } catch (e) {
-    saveSettingsStatus(id, "error", (e as Error).message);
-    log("sync", "error", (e as Error).message);
-    throw e;
+    const msg = safeMessage(e);
+    saveSettingsStatus(id, "error", msg);
+    log("sync", "error", msg);
+    throw new Error(msg);
   } finally {
-    await closeContext(id);
+    captured.length = 0;
+    if (ctx) await closeOrKill(ctx, id);
+    releaseLock(owner);
+    forget(owner);
   }
 }
 
@@ -140,31 +138,4 @@ function saveSettingsStatus(id: PlatformId, status: string, message = "") {
   db()
     .prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .run(`syncStatus_${id}`, JSON.stringify({ status, message, at: nowIso() }));
-}
-
-/* ───────── 로그인 창 + 기록 모드 ───────── */
-
-const g = globalThis as unknown as { __rec?: Map<string, Captured[]> };
-g.__rec ??= new Map();
-
-/** 화면이 있는 브라우저 창을 열어요. 창이 열려 있는 동안 플랫폼과 주고받는 데이터를 기록해요. */
-export async function openLoginWindow(id: PlatformId, url?: string) {
-  const info = platform(id)!;
-  const ctx = await openContext(id, { headless: false });
-  const rec: Captured[] = [];
-  g.__rec!.set(id, rec);
-  const attach = (p: Page) =>
-    p.on("response", (res) => {
-      captureResponse(res).then((c) => void (c && rec.push(c))).catch(() => {});
-    });
-  ctx.pages().forEach(attach);
-  ctx.on("page", attach);
-  ctx.on("close", () => {
-    if (rec.length) saveCapture(id, `record-${Date.now()}`, rec);
-    g.__rec!.delete(id);
-  });
-  const page = ctx.pages()[0] ?? (await ctx.newPage());
-  // 페이지가 다 열릴 때까지 기다리지 않고 바로 돌아가요. 열리는 과정은 원격 화면에서 보여요.
-  void page.goto(url || info.homeUrl, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
-  await page.bringToFront().catch(() => {});
 }
