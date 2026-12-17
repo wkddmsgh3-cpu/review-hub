@@ -11,6 +11,7 @@ type P = {
   reviewUrl: string;
   hasProfile: boolean;
   windowOpen: boolean;
+  closedReason?: string | null;
   currentUrl: string | null;
   lastSync: { status: string; message: string; at: string } | null;
 };
@@ -93,6 +94,7 @@ export default function ConnectionsPage() {
                 {p.windowOpen && p.currentUrl && (
                   <p className="mt-1 break-all text-xs text-accent">지금 창: {p.currentUrl}</p>
                 )}
+                {!p.windowOpen && p.closedReason && <p className="mt-1 text-xs text-amber-700">{p.closedReason}</p>}
                 {remote && p.windowOpen && <RemoteScreen
                     platformId={p.id}
                     onError={setToast}

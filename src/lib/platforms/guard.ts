@@ -2,23 +2,28 @@ import type { PlatformId } from "./registry";
 
 /**
  * 원격 브라우저가 갈 수 있는 주소 정책.
- *  - 페이지 이동(메인 화면)은 HTTPS + 플랫폼별 허용 도메인만
- *  - 모든 요청(이미지·스크립트 포함)은 내부망·로컬 주소 금지
+ *  - 페이지 이동(메인 화면)은 리다이렉트 중간 단계까지 HTTPS + 플랫폼별 허용 주소만 (browser.ts)
+ *  - 모든 연결(이미지·스크립트 포함)은 출구 프록시가 실제 IP로 내부망을 막아요 (egress.ts)
+ *  - 여기 이름 검사는 그 앞에서 한 번 더 거르는 1차 검사예요
  */
 export const ALLOWED_HOSTS: Record<PlatformId, string[]> = {
-  naver: ["naver.com"],
-  baemin: ["baemin.com", "baemin.co.kr", "woowahan.com"],
-  yogiyo: ["yogiyo.co.kr"],
-  coupangeats: ["coupangeats.com", "coupang.com"],
-  ddangyo: ["ddangyo.com"],
+  // 2026-12-17 확인: 로그인 화면(nid) → 스마트플레이스(new) → 모바일 주소(new-m)로 이동
+  naver: ["nid.naver.com", "new.smartplace.naver.com", "new-m.smartplace.naver.com"],
+  // 아래 4곳은 실계정 로그인 경로(인증 서버 주소)를 아직 확인하지 못해서 시작 주소만 허용해요.
+  // 로그인 중 다른 주소로 넘어가면 '허용되지 않은 주소'로 멈추니, 그 주소를 확인한 뒤 추가해요.
+  baemin: ["self.baemin.com"],
+  yogiyo: ["ceo.yogiyo.co.kr"],
+  coupangeats: ["store.coupangeats.com"],
+  ddangyo: ["boss.ddangyo.com"],
 };
 
-function hostMatches(host: string, domains: string[]) {
+/** 정확히 같은 주소만 허용 (하위 도메인 자동 허용 없음) */
+function hostMatches(host: string, hosts: string[]) {
   host = host.toLowerCase().replace(/\.$/, "");
-  return domains.some((d) => host === d || host.endsWith("." + d));
+  return hosts.includes(host);
 }
 
-/** 내부망·로컬·메타데이터 주소 (이름 기준). DNS 재바인딩까지는 막지 못해요 → 메인 이동은 허용 도메인만이라 영향 적음 */
+/** 내부망·로컬·메타데이터 주소 (이름 기준 1차 검사). 이름이 내부 IP로 풀리는 경우는 egress.ts 가 연결 단계에서 막아요 */
 export function isPrivateHost(hostname: string) {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;

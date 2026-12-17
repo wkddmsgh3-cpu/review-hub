@@ -14,6 +14,7 @@ const post = async (body, headers = H(), id = "naver") => { const r = await fetc
 const status = async (id = "naver") => (await fetch(`${base}/api/platforms/${id}/status`, { headers: H() })).json();
 const chromeProcs = () => { try { return execSync(`pgrep -f -- "--user-data-dir=${DATA}/browser" | wc -l`).toString().trim(); } catch { return "0"; } };
 const browserMains = () => { try { return Number(execSync(`ps -eo args | grep -- "--user-data-dir=${DATA}/browser" | grep -v grep | grep -vc -- "--type=" || true`).toString().trim()); } catch { return 0; } };
+const lockFree = () => execSync(`DATA_DIR=${DATA} npx tsx tests/remote-login/lockprobe.mts`).toString().trim() === "FREE";
 async function waitPhase(want, ms, id = "naver") { const t0 = Date.now(); let st; while (Date.now() - t0 < ms) { st = await status(id); if (st.open && want.includes(st.phase)) return { st, ms: Date.now() - t0 }; await sleep(500); } return { st, ms: null }; }
 
 const r0 = await fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "testpw" }) });
@@ -88,7 +89,7 @@ const FAKE_PW = "FAKE-PW-7731-xq";
 
 // --- 스크롤 한 번만, 손가락 위치 기준 ---
 {
-  await post({ action: "input", input: { kind: "goto", text: "https://m.naver.com/" } });
+  await post({ action: "input", input: { kind: "goto", text: "https://new-m.smartplace.naver.com/" } });
   await sleep(5000);
   const a = Buffer.from(await (await fetch(`${base}/api/platforms/naver/screen`, { headers: H() })).arrayBuffer());
   const t0 = Date.now();
@@ -102,15 +103,39 @@ const FAKE_PW = "FAKE-PW-7731-xq";
 
 // --- 수집 동시 실행: 로그인 중이면 BUSY, 닫으면 진행 ---
 {
-  const out = execSync(`DATA_DIR=${DATA} REMOTE_BROWSER=1 BROWSER_PATH=$(find /opt/pw-browsers/chromium-1243 -name chrome -type f | head -1) npx tsx -e 'import("./src/lib/platforms/sync.ts").then(async m=>{try{await m.syncPlatform("naver");console.log("RESULT ok")}catch(e){console.log("RESULT",e.code||"",e.message)}})' 2>&1 | grep RESULT || true`).toString().trim();
+  const out = execSync(`DATA_DIR=${DATA} REMOTE_BROWSER=1 BROWSER_PATH=$(find /opt/pw-browsers -path \'*chromium-*\' -name chrome -type f | head -1) npx tsx -e 'import("./src/lib/platforms/sync.ts").then(async m=>{try{await m.syncPlatform("naver");console.log("RESULT ok")}catch(e){console.log("RESULT",e.code||"",e.message)}})' 2>&1 | grep RESULT || true`).toString().trim();
   check("로그인 창 열린 동안 자동 수집 → 대기(BUSY)", /BUSY/.test(out), out);
   check("그동안에도 브라우저 1개", browserMains() === 1, `${browserMains()}개`);
   await post({ action: "close" });
   await sleep(1500);
-  check("창 닫으면 잠금 해제", !fs.existsSync(`${DATA}/browser.lock`), "");
-  const out2 = execSync(`DATA_DIR=${DATA} REMOTE_BROWSER=1 BROWSER_PATH=$(find /opt/pw-browsers/chromium-1243 -name chrome -type f | head -1) timeout 120 npx tsx -e 'import("./src/lib/platforms/sync.ts").then(async m=>{try{const r=await m.syncPlatform("naver");console.log("RESULT ok",JSON.stringify(r))}catch(e){console.log("RESULT",e.code||"",e.message)}})' 2>&1 | grep RESULT || true`).toString().trim();
+  check("창 닫으면 잠금 해제", lockFree(), "");
+  const out2 = execSync(`DATA_DIR=${DATA} REMOTE_BROWSER=1 BROWSER_PATH=$(find /opt/pw-browsers -path \'*chromium-*\' -name chrome -type f | head -1) timeout 120 npx tsx -e 'import("./src/lib/platforms/sync.ts").then(async m=>{try{const r=await m.syncPlatform("naver");console.log("RESULT ok",JSON.stringify(r))}catch(e){console.log("RESULT",e.code||"",e.message)}})' 2>&1 | grep RESULT || true`).toString().trim();
   check("창 닫은 뒤 수집 실행됨(BUSY 아님)", !/BUSY/.test(out2) && /RESULT/.test(out2), out2);
-  check("수집 후 잠금 해제", !fs.existsSync(`${DATA}/browser.lock`), "");
+  check("수집 후 잠금 해제", lockFree(), "");
+}
+
+// --- 켜는 중에 닫기: 브라우저·잠금이 남지 않아야 ---
+for (const delay of [150, 1200]) {
+  await post({ action: "login" });
+  await sleep(delay);
+  const st = await status();
+  await post({ action: "close" });
+  await sleep(4000);
+  check(`켜는 중(${delay}ms, ${st.phase})에 닫기 → 브라우저 0개·잠금 해제`, browserMains() === 0 && lockFree(), `브라우저 ${browserMains()}개`);
+}
+
+// --- 상태·화면 자동 요청은 유휴 시간을 늘리지 않음 ---
+{
+  await post({ action: "login" });
+  await waitPhase(["ready", "loaded"], 60000);
+  const a = (await status()).idleLeftMs;
+  for (let i = 0; i < 4; i++) { await status(); await fetch(`${base}/api/platforms/naver/screen`, { headers: H() }); await sleep(1000); }
+  const b = (await status()).idleLeftMs;
+  await post({ action: "input", input: { kind: "scroll", x: 0.5, y: 0.5, dy: 10 } });
+  const c = (await status()).idleLeftMs;
+  check("자동 요청은 유휴 남은 시간을 늘리지 않음, 조작은 늘림", b < a - 3000 && c > b + 3000, `${a}→${b}→(조작)→${c}ms`);
+  await post({ action: "close" });
+  await sleep(1500);
 }
 
 // --- 비정상 종료 복구: 브라우저 강제 종료 ---
@@ -123,7 +148,7 @@ const FAKE_PW = "FAKE-PW-7731-xq";
   }
   const w = await waitPhase(["error"], 15000);
   check("브라우저 강제 종료 → 실패 사유 표시", w.st?.phase === "error", `${w.st?.message} (${w.ms}ms)`);
-  check("강제 종료 후 잠금 해제", !fs.existsSync(`${DATA}/browser.lock`), "");
+  check("강제 종료 후 잠금 해제", lockFree(), "");
   await post({ action: "login" });
   const w2 = await waitPhase(["ready", "loaded", "loggedIn"], 60000);
   await sleep(1000);
@@ -142,7 +167,7 @@ const FAKE_PW = "FAKE-PW-7731-xq";
   const tc = Date.now();
   const cl = await post({ action: "close" });
   check("멈춘 화면에서 창 닫기 → 제한 시간 안에 종료", cl.status === 200 && Date.now() - tc < 15000, `${Date.now() - tc}ms`);
-  check("멈춘 브라우저 강제 종료 후 잠금 해제", !fs.existsSync(`${DATA}/browser.lock`), "");
+  check("멈춘 브라우저 강제 종료 후 잠금 해제", lockFree(), "");
   pids.forEach((p) => { try { process.kill(Number(p), "SIGCONT"); } catch {} });
   await sleep(1000);
   await post({ action: "login" });

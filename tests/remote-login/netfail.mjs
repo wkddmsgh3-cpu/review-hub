@@ -5,12 +5,13 @@ import fs from "node:fs";
 const S = (process.env.TEST_DIR || "/tmp/review-hub-test");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hole = net.createServer((sock) => { sock.on("error", () => {}); /* 아무 응답도 안 함 */ }).listen(9099);
-const BP = execSync("find /opt/pw-browsers/chromium-1243 -name chrome -type f | head -1").toString().trim();
+const BP = execSync("find /opt/pw-browsers -path '*chromium-*' -name chrome -type f | head -1").toString().trim();
 const out = [];
 for (const [name, proxy, port] of [["즉시 거부", "http://127.0.0.1:9", 3021], ["응답 없음(블랙홀)", "http://127.0.0.1:9099", 3022]]) {
   const DATA = `${S}/ndata-${port}`;
   fs.rmSync(DATA, { recursive: true, force: true });
-  const env = { ...process.env, DATA_DIR: DATA, REMOTE_BROWSER: "1", BROWSER_PATH: BP, APP_PASSWORD: "testpw", https_proxy: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, HTTP_PROXY: proxy };
+  // 브라우저는 앱의 출구 프록시만 써요 → 그 프록시가 나가는 길(상위 프록시)을 죽은 주소/블랙홀로 바꿔 재현
+  const env = { ...process.env, DATA_DIR: DATA, REMOTE_BROWSER: "1", BROWSER_PATH: BP, APP_PASSWORD: "testpw", EGRESS_UPSTREAM: proxy };
   const srv = spawn("npx", ["next", "start", "-p", String(port)], { cwd: process.cwd(), env, stdio: "ignore", detached: true });
   const base = `http://localhost:${port}`;
   for (let i = 0; i < 60; i++) { try { if ((await fetch(`${base}/login`)).ok) break; } catch {} await sleep(500); }

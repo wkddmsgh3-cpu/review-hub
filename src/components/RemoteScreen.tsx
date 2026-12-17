@@ -7,14 +7,21 @@ type Status =
   | {
       open: true;
       no: number;
-      phase: "queued" | "launching" | "navigating" | "loaded" | "ready" | "loggedIn" | "blocked" | "error";
+      phase: "queued" | "launching" | "navigating" | "loaded" | "ready" | "noInput" | "loggedIn" | "unconfirmed" | "blocked" | "error";
       message: string;
       elapsedMs: number;
       firstFrameMs: number | null;
       readyMs: number | null;
       url: string | null;
       popup: boolean;
+      idleLeftMs: number;
     };
+
+/** 이 시간 안에 로그인 화면이 준비되지 않으면 서버 응답과 상관없이 화면에서 실패로 보여줘요 */
+const CLIENT_LIMIT_MS = 60_000;
+const SLOW_MS = 15_000;
+const STATUS_TIMEOUT_MS = 5_000;
+const SETTLED = ["ready", "noInput", "loggedIn", "unconfirmed"];
 
 const PHASE_TEXT: Record<string, string> = {
   queued: "다른 작업이 끝나길 기다리는 중이에요",
@@ -22,7 +29,9 @@ const PHASE_TEXT: Record<string, string> = {
   navigating: "로그인 페이지에 접속하는 중이에요",
   loaded: "페이지가 열렸어요",
   ready: "로그인 화면이 준비됐어요",
-  loggedIn: "이미 로그인돼 있어요",
+  noInput: "로그인 입력칸을 찾지 못했어요",
+  loggedIn: "로그인돼 있어요",
+  unconfirmed: "로그인 여부를 확인하지 못했어요",
 };
 
 /**
@@ -51,6 +60,11 @@ export default function RemoteScreen({
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inflight = useRef(false);
   const sessionNo = useRef<number | null>(null);
+  // 서버와 상관없이 이 화면이 직접 재는 시간 (상태 요청이 실패·무응답이어도 흘러가요)
+  const [clientStart, setClientStart] = useState(() => Date.now());
+  const [lastOk, setLastOk] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  const [clientError, setClientError] = useState<string | null>(null);
 
   // 화면 요청은 이 함수 하나로만: 이전 화면이 오면(또는 실패하면) 다음 예약, 조작 직후엔 바로
   const nextFrame = useCallback((ms: number) => {
@@ -69,38 +83,72 @@ export default function RemoteScreen({
 
   useEffect(() => {
     let stop = false;
+    let ctl: AbortController | null = null;
+    let next: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
+      ctl = new AbortController();
+      const t = setTimeout(() => ctl?.abort(), STATUS_TIMEOUT_MS); // 응답이 없으면 5초에 끊고 다음 주기에 다시
       try {
-        const r = await fetch(`/api/platforms/${platformId}/status`, { cache: "no-store" });
-        if (r.ok && !stop) {
+        const r = await fetch(`/api/platforms/${platformId}/status`, { cache: "no-store", signal: ctl.signal });
+        if (stop) return;
+        if (r.status === 401) setClientError("앱 로그인이 풀렸어요. 새로고침해서 앱 비밀번호를 다시 넣어주세요");
+        else if (r.ok) {
           const st = (await r.json()) as Status;
-          // 다시 열기로 새 세션이 시작되면 화면을 처음부터 다시 받아요
+          setLastOk(Date.now());
+          // 다시 열기로 새 세션이 시작되면 화면·시간을 처음부터 다시 재요
           if (st.open && sessionNo.current !== null && st.no !== sessionNo.current) {
             setLoaded(false);
             setFrame(0);
             inflight.current = false;
+            setClientError(null);
+            setClientStart(Date.now());
           }
           if (st.open) sessionNo.current = st.no;
           setStatus(st);
         }
       } catch {
-        /* 다음 주기에 다시 */
+        /* 무응답·연결 끊김: 아래 시간 검사로 안내해요 */
+      } finally {
+        clearTimeout(t);
       }
-      if (!stop) setTimeout(poll, 1000);
+      if (!stop) next = setTimeout(poll, 1000);
     };
     void poll();
+    // 상태 응답이 늦어도 시간 표시·제한은 1초마다 흘러가요
+    const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => {
+      // 화면을 떠나거나 다시 시도하면 진행 중인 요청을 모두 정리해요
       stop = true;
+      clearInterval(tick);
+      ctl?.abort();
+      clearTimeout(next);
       if (timer.current) clearTimeout(timer.current);
     };
   }, [platformId]);
 
   const phase = status?.open ? status.phase : null;
-  const pageExists = !!phase && !["queued", "launching"].includes(phase);
+  const settled = !!phase && SETTLED.includes(phase);
+  const serverFailed = phase === "error" || phase === "blocked";
+  const elapsed = now - clientStart;
+  const silentMs = Math.max(0, now - lastOk);
+  // 화면 쪽 시간 제한: 60초가 넘었는데 준비 신호가 없으면(서버 무응답 포함) 이유와 재시도를 보여줘요
+  const clientTimeout =
+    !serverFailed && !settled && elapsed >= CLIENT_LIMIT_MS
+      ? silentMs >= SLOW_MS
+        ? `서버가 ${Math.round(silentMs / 1000)}초째 응답하지 않아요. 서버 상태나 인터넷 연결을 확인하고 다시 시도해주세요`
+        : "60초 안에 로그인 화면이 준비되지 않았어요. 다시 시도해주세요"
+      : null;
+  const failMessage = clientError ?? (serverFailed ? (status as { message: string }).message || "로그인 창을 열지 못했어요" : clientTimeout);
+  const failed = !!failMessage;
+  const pageExists = !failed && !!phase && !["queued", "launching"].includes(phase);
   // 페이지가 생기면 화면 받기 시작
   useEffect(() => {
     if (pageExists && frame === 0) nextFrame(0);
   }, [pageExists, frame, nextFrame]);
+  // 실패하면 화면 요청 예약을 멈춰요
+  useEffect(() => {
+    if (failed && timer.current) clearTimeout(timer.current);
+  }, [failed]);
 
   async function send(cmd: Record<string, unknown>) {
     setBusy(true);
@@ -134,15 +182,15 @@ export default function RemoteScreen({
     }
   }
 
-  const sec = status?.open ? Math.round(status.elapsedMs / 1000) : 0;
-  const failed = phase === "error" || phase === "blocked";
-  const slow = !loaded && !failed && sec >= 15;
+  const sec = Math.round(elapsed / 1000);
+  const slow = !failed && !settled && (elapsed >= SLOW_MS || silentMs >= SLOW_MS);
+  const idleLeft = status?.open ? status.idleLeftMs : null;
 
   return (
     <div className="mt-3 space-y-2">
-      {failed && status?.open && (
+      {failed && (
         <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-          <p>{status.message || "로그인 창을 열지 못했어요"}</p>
+          <p>{failMessage}</p>
           {onRestart && (
             <button className="btn mt-2" onClick={onRestart}>
               다시 시도
@@ -150,7 +198,27 @@ export default function RemoteScreen({
           )}
         </div>
       )}
-      {!failed && status?.open && status.message && loaded && <p className="text-xs text-ink-2">{status.message}</p>}
+      {!failed && (phase === "noInput" || phase === "unconfirmed") && status?.open && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p>{status.message}</p>
+          {onRestart && (
+            <button className="btn mt-2" onClick={onRestart}>
+              다시 시도
+            </button>
+          )}
+        </div>
+      )}
+      {!failed && phase !== "noInput" && phase !== "unconfirmed" && status?.open && status.message && loaded && (
+        <p className="text-xs text-ink-2">{status.message}</p>
+      )}
+      {!failed && slow && loaded && silentMs >= SLOW_MS && (
+        <p className="text-xs text-amber-700">서버 응답이 {Math.round(silentMs / 1000)}초째 없어요. 60초가 지나면 다시 시도 버튼이 나와요.</p>
+      )}
+      {!failed && idleLeft !== null && idleLeft < 2 * 60 * 1000 && (
+        <p className="text-xs text-amber-700">
+          조작이 없어 {Math.max(1, Math.ceil(idleLeft / 60000))}분 안에 창이 자동으로 닫혀요. 화면을 누르면 연장돼요.
+        </p>
+      )}
 
       <div className="flex gap-2">
         <input
@@ -173,7 +241,7 @@ export default function RemoteScreen({
             <div>
               <p>{failed ? "화면을 받지 못했어요" : (phase && PHASE_TEXT[phase]) || "준비 중이에요"}</p>
               {!failed && status?.open && status.message && <p className="mt-1 text-xs">{status.message}</p>}
-              {status?.open && <p className="mt-1 text-xs">({sec}초 지남)</p>}
+              {!failed && <p className="mt-1 text-xs">({sec}초 지남)</p>}
               {slow && (
                 <p className="mt-2 text-xs text-amber-700">
                   평소보다 오래 걸리고 있어요. 60초가 지나면 실패 이유와 다시 시도 버튼이 나와요.
@@ -195,7 +263,7 @@ export default function RemoteScreen({
           }}
           onError={() => {
             inflight.current = false;
-            nextFrame(failed ? 5000 : 1500);
+            if (!failed) nextFrame(1500);
           }}
           onPointerDown={onDown}
           onPointerUp={onUp}

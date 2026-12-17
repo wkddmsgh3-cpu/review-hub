@@ -17,24 +17,35 @@ t("storableUrl 토큰 제거", g.storableUrl("https://new.smartplace.naver.com/b
 const m = g.safeMessage(new Error("page.goto: net::ERR at https://nid.naver.com/login?ticket=abc&x=1\nCall log: password=hunter2"));
 t("오류 문구 정리", !m.includes("ticket=abc") && !m.includes("hunter2"), m);
 t("긴 토큰 가림", !g.safeMessage("token eyJhbGciOiJIUzI1NiJ9abcdefghijklmnopqrstuvwxyz0123456789").includes("eyJhbGciOiJIUzI1NiJ9abcdefghijklmnop"));
-// 잠금
-const LOCK = process.env.DATA_DIR + "/browser.lock";
-fs.rmSync(LOCK, { force: true });
+// 잠금 (같은 프로세스 안: 웹 서버의 로그인 창 vs 수동 수집)
 t("잠금 획득", !!L.tryAcquire("A", "naver", "login"));
-t("다른 주인은 획득 불가", !L.tryAcquire("B", "naver", "sync"));
-t("다른 주인은 해제 불가", (L.releaseLock("B"), fs.existsSync(LOCK)));
+t("같은 주인 재획득은 그대로", !!L.tryAcquire("A", "naver", "login"));
+t("같은 프로세스의 다른 주인은 획득 불가", !L.tryAcquire("B", "naver", "sync"));
+L.releaseLock("B");
+t("다른 주인 해제 요청은 무시", !L.tryAcquire("B2", "naver", "sync") && L.holds("A"));
+t("안내 메모는 주인 정보", L.readLock()?.owner === "A");
+fs.writeFileSync(process.env.DATA_DIR + "/browser-lock.info", "{broken");
+t("메모가 깨져도 잠금은 유지", !L.tryAcquire("C", "naver", "sync") && L.readLock() === null);
 L.releaseLock("A");
-t("주인은 해제 가능", !fs.existsSync(LOCK));
-fs.writeFileSync(LOCK, JSON.stringify({ owner: "dead", pid: 999999, pstart: "1", platform: "naver", purpose: "login", at: 0, touched: Date.now() }));
-t("주인 프로세스 종료된 잠금 복구", !!L.tryAcquire("C", "naver", "sync"));
-L.releaseLock("C");
-fs.writeFileSync(LOCK, JSON.stringify({ owner: "old", pid: process.pid, pstart: "", platform: "naver", purpose: "login", at: 0, touched: Date.now() - 21 * 60 * 1000 }));
-t("유휴 만료(20분) 잠금 복구", !!L.tryAcquire("D", "naver", "sync"));
+t("주인 해제 후 획득 가능", !!L.tryAcquire("D", "naver", "sync"));
 L.releaseLock("D");
-fs.writeFileSync(LOCK, "{broken");
-t("깨진 잠금 파일 복구", !!L.tryAcquire("E", "naver", "sync"));
-L.releaseLock("E");
-fs.writeFileSync(LOCK, JSON.stringify({ owner: "reused", pid: 1, pstart: "123", platform: "naver", purpose: "login", at: 0, touched: Date.now() }));
-t("pid 재사용(시작시각 불일치) 잠금 복구", !!L.tryAcquire("F", "naver", "sync"));
-L.releaseLock("F");
+t("해제 후 메모 비움", L.readLock() === null);
+// 출구 프록시 IP 판정
+const E = await import("../../src/lib/platforms/egress.ts");
+for (const ip of ["127.0.0.1", "10.0.0.5", "172.31.255.1", "192.168.1.1", "169.254.169.254", "100.100.0.1", "0.0.0.0", "224.0.0.1", "::1", "::", "::ffff:10.0.0.1", "::ffff:7f00:1", "fe80::1", "fd00::1", "64:ff9b::a00:1", "2002:a00:1::1", "198.18.0.1"])
+  t(`차단 IP ${ip}`, E.isBlockedIp(ip));
+for (const ip of ["8.8.8.8", "223.130.200.104", "2001:4860:4860::8888", "::ffff:8.8.8.8"]) t(`허용 IP ${ip}`, !E.isBlockedIp(ip));
+const fake = async (h: string) => ({ "rebind.test": ["8.8.8.8", "127.0.0.1"], "meta.test": ["169.254.169.254"], "ok.test": ["8.8.4.4"] } as Record<string, string[]>)[h] ?? [];
+t("내부 IP가 섞인 이름 거절", !(await E.decide("rebind.test", 443, fake)).ok);
+t("메타데이터로 풀리는 이름 거절", !(await E.decide("meta.test", 443, fake)).ok);
+t("443 외 포트 거절", !(await E.decide("ok.test", 8443, fake)).ok);
+const d = await E.decide("ok.test", 443, fake);
+t("검사한 IP로 접속", d.ok && d.ip === "8.8.4.4");
+t("IP 직접 입력(내부) 거절", !(await E.decide("10.1.1.1", 443, fake)).ok);
+t("localhost 이름 거절", !(await E.decide("localhost", 443, fake)).ok);
+// 허용 주소: 정확히 같은 주소만
+t("naver 확인된 주소 허용", g.checkNavigation("naver", "https://new-m.smartplace.naver.com/").ok);
+t("naver 하위 도메인 자동 허용 안 함", !g.checkNavigation("naver", "https://evil.naver.com/").ok);
+t("baemin 확인 안 된 주소 차단", !g.checkNavigation("baemin", "https://biz-member.baemin.com/").ok);
 console.log(`${pass}/${pass + fail} passed`);
+if (fail) process.exit(1);

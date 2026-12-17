@@ -5,8 +5,8 @@ import { DATA_DIR, db, log, nowIso } from "../db";
 import { getSettings } from "../settings";
 import { closeOrKill, launchContext } from "./browser";
 import { extractReviews, type ExtractedReview } from "./extract";
-import { checkNavigation, safeMessage } from "./guard";
-import { forget, readLock, releaseLock, remember, tryAcquire } from "./lock";
+import { ALLOWED_HOSTS, checkNavigation, safeMessage } from "./guard";
+import { readLock, releaseLock, tryAcquire } from "./lock";
 import { platform, type PlatformId } from "./registry";
 
 const CAPTURE_DIR = path.join(DATA_DIR, "captures");
@@ -17,13 +17,41 @@ export class BrowserBusyError extends Error {
   code = "BUSY" as const;
 }
 
-/** 리뷰 인식용으로만 응답 본문(JSON)을 메모리에서 읽어요. 요청 본문·헤더·쿠키는 읽지 않아요 */
-async function readJson(res: Response): Promise<{ url: string; body: unknown } | null> {
+/** naver.com, yogiyo.co.kr 처럼 주소의 '사이트' 부분 */
+function siteOf(host: string) {
+  const parts = host.toLowerCase().split(".");
+  return parts.slice(/\.(co|or|go|ne|re)\.kr$/.test(host) ? -3 : -2).join(".");
+}
+
+/** 응답 본문은 이 크기까지만 읽어요 */
+const MAX_BODY = 5 * 1024 * 1024;
+
+/**
+ * 리뷰 인식용 응답 처리. 이 플랫폼 허용 주소의 xhr/fetch JSON 만 메모리에서 읽고,
+ * 바로 리뷰 필드(번호·작성자 별명·별점·내용·메뉴·작성일·답글)만 뽑은 뒤 본문은 버려요.
+ * 요청 본문·헤더·쿠키는 읽지 않아요. CAPTURE_RAW=1(진단용)일 때만 주소에 review 가 들어간 응답 원본을 남겨요.
+ */
+async function readReviews(id: PlatformId, res: Response): Promise<{ reviews: ExtractedReview[]; raw?: { url: string; body: unknown } } | null> {
   const type = res.request().resourceType();
   if (type !== "xhr" && type !== "fetch") return null;
   if (!(res.headers()["content-type"] || "").includes("json")) return null;
+  if (Number(res.headers()["content-length"] || 0) > MAX_BODY) return null;
+  let u: URL;
   try {
-    return { url: res.url(), body: await res.json() };
+    u = new URL(res.url());
+  } catch {
+    return null;
+  }
+  // 이 플랫폼 사이트(허용 주소와 같은 도메인)의 응답만 봐요. 광고·분석 같은 외부 응답은 읽지 않아요
+  const sites = ALLOWED_HOSTS[id].map(siteOf);
+  if (!sites.includes(siteOf(u.hostname))) return null;
+  try {
+    const buf = await res.body();
+    if (buf.length > MAX_BODY) return null;
+    const body = JSON.parse(buf.toString("utf8")) as unknown;
+    const reviews = extractReviews(body);
+    if (!reviews.length) return null;
+    return { reviews, raw: CAPTURE_RAW && /review/i.test(u.pathname) ? { url: `${u.origin}${u.pathname}`, body } : undefined };
   } catch {
     return null;
   }
@@ -32,11 +60,7 @@ async function readJson(res: Response): Promise<{ url: string; body: unknown } |
 function saveRawCapture(id: PlatformId, items: { url: string; body: unknown }[]) {
   fs.mkdirSync(CAPTURE_DIR, { recursive: true, mode: 0o700 });
   const file = path.join(CAPTURE_DIR, `${id}-last-sync.json`);
-  const safe = items.map((c) => {
-    const u = new URL(c.url);
-    return { url: `${u.origin}${u.pathname}`, body: c.body };
-  });
-  fs.writeFileSync(file, JSON.stringify({ platform: id, savedAt: nowIso(), responses: safe }, null, 1), { mode: 0o600 });
+  fs.writeFileSync(file, JSON.stringify({ platform: id, savedAt: nowIso(), responses: items }, null, 1), { mode: 0o600 });
 }
 
 function upsertReviews(id: PlatformId, list: ExtractedReview[]) {
@@ -92,16 +116,25 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
         : `${info.name}: 다른 수집이 진행 중이에요`,
     );
   }
-  remember(owner);
 
-  const captured: { url: string; body: unknown }[] = [];
+  // 리뷰 필드만 모아요 (응답 본문 전체는 보관하지 않음)
+  const seen = new Map<string, ExtractedReview>();
+  const raws: { url: string; body: unknown }[] = [];
   const pending: Promise<void>[] = [];
   let ctx;
   try {
     ctx = await launchContext(id, { headless: true });
     const page = await ctx.newPage();
     page.on("response", (res) => {
-      pending.push(readJson(res).then((c) => void (c && captured.push(c))).catch(() => {}));
+      pending.push(
+        readReviews(id, res)
+          .then((r) => {
+            if (!r) return;
+            for (const rv of r.reviews) seen.set(rv.extId, rv);
+            if (r.raw) raws.push(r.raw);
+          })
+          .catch(() => {}),
+      );
     });
     await page.goto(nav.url.toString(), { waitUntil: "domcontentloaded", timeout: 45000 });
     await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
@@ -112,10 +145,8 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
     await autoScroll(page);
     await Promise.all(pending);
 
-    const seen = new Map<string, ExtractedReview>();
-    for (const c of captured) for (const r of extractReviews(c.body)) seen.set(r.extId, r);
     const list = [...seen.values()];
-    if (CAPTURE_RAW) saveRawCapture(id, captured);
+    if (CAPTURE_RAW && raws.length) saveRawCapture(id, raws);
     const added = upsertReviews(id, list);
     if (list.length === 0) log("sync", "warn", `${info.name}: 리뷰를 자동 인식하지 못했어요`);
     else log("sync", "info", `${info.name}: 리뷰 ${list.length}개 확인, 새 리뷰 ${added}개`);
@@ -127,10 +158,13 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
     log("sync", "error", msg);
     throw new Error(msg);
   } finally {
-    captured.length = 0;
-    if (ctx) await closeOrKill(ctx, id);
-    releaseLock(owner);
-    forget(owner);
+    raws.length = 0;
+    seen.clear();
+    try {
+      if (ctx) await closeOrKill(ctx, id);
+    } finally {
+      releaseLock(owner);
+    }
   }
 }
 

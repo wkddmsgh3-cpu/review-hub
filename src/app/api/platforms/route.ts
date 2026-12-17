@@ -26,6 +26,7 @@ export async function GET(req: Request) {
       hasProfile: fs.readdirSync(profileDir(p.id)).length > 0,
       windowOpen: !!getSession(p.id),
       currentUrl: statusOf(p.id).open ? (statusOf(p.id) as { url: string | null }).url : null,
+      closedReason: (statusOf(p.id) as { closed?: string | null }).closed ?? null,
       lastSync: status[p.id] ?? null,
     })),
   });
