@@ -13,6 +13,8 @@ export TEST_DIR="${TEST_DIR:-$(mktemp -d /tmp/review-hub-ci.XXXXXX)}"
 mkdir -p "$TEST_DIR/logs"
 FAILS=()
 PASSES=()
+# 실패 표시: 줄 처음(또는 "[+12s] " 뒤)의 "FAIL ", 또는 줄 끝의 ": FAIL"
+FAIL_RE='(^|\] )FAIL( |$)|: FAIL$'
 
 run() { # run <이름> <명령...>
   local name="$1"; shift
@@ -24,10 +26,10 @@ run() { # run <이름> <명령...>
   cat "$log"
   echo "::endgroup::"
   local secs=$((SECONDS - t0))
-  if [ $code -ne 0 ] || grep -qE '(^|\] )FAIL ' "$log"; then
+  if [ $code -ne 0 ] || grep -qE "$FAIL_RE" "$log"; then
     FAILS+=("$name (종료 코드 $code, ${secs}초)")
     echo "✗ $name 실패 (${secs}초)"
-    grep -E '(^|\] )FAIL ' "$log" | head -10 | sed 's/^/    /'
+    grep -E "$FAIL_RE" "$log" | head -10 | sed 's/^/    /'
   else
     PASSES+=("$name (${secs}초) $(grep -E 'passed|PASS' "$log" | tail -1 | cut -c1-80)")
     echo "✓ $name 통과 (${secs}초)"
@@ -41,6 +43,7 @@ with_server() { # with_server <포트> <시험 파일>
   local bp; bp=$(find /opt/pw-browsers -path '*chromium-*' -name chrome -type f | head -1)
   DATA_DIR="$data" REMOTE_BROWSER=1 APP_PASSWORD=testpw BROWSER_PATH="$bp" setsid npx next start -p "$port" > "$TEST_DIR/logs/server-$port.log" 2>&1 &
   local pid=$!
+  export SERVER_LOG="$TEST_DIR/logs/server-$port.log"   # functest 의 인증값 유출 검사가 이 기록을 봐요
   for _ in $(seq 90); do curl -s -o /dev/null "http://localhost:$port/login" && break; sleep 1; done
   node "$test" "$port"
   local code=$?

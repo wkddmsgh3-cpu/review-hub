@@ -184,7 +184,11 @@ await sleep(1500);
 
 // --- 기록 확인: 가짜 아이디·비밀번호가 어디에도 없어야 ---
 {
-  const grep = (needle) => { try { return execSync(`grep -rlaF -- "${needle}" ${DATA} ${S}/srv-func.log 2>/dev/null | grep -v "/browser/" || true`).toString().trim(); } catch { return ""; } };
+  // 서버 출력 기록: SERVER_LOG(ci.sh 가 넘겨줌) 또는 기본 위치. 기록 파일이 없으면 검사가 빈 채로 통과하지 않게 실패로 쳐요
+  const SERVER_LOG = process.env.SERVER_LOG || `${S}/srv-func.log`;
+  const hasLog = fs.existsSync(SERVER_LOG) && fs.statSync(SERVER_LOG).size > 0;
+  check("서버 출력 기록 파일 있음(아래 검사 대상)", hasLog, SERVER_LOG);
+  const grep = (needle) => { try { return execSync(`grep -rlaF -- "${needle}" ${DATA} ${SERVER_LOG} 2>/dev/null | grep -v "/browser/" || true`).toString().trim(); } catch { return ""; } };
   const hit1 = grep(FAKE_PW), hit2 = grep(FAKE_ID);
   check("가짜 비밀번호가 로그·DB·파일에 없음 (브라우저 프로필 제외)", !hit1, hit1 || "없음");
   check("가짜 아이디가 로그·DB·파일에 없음 (브라우저 프로필 제외)", !hit2, hit2 || "없음");
