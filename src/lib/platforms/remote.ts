@@ -235,6 +235,8 @@ async function run(s: Session) {
     // 로그인 팝업은 대상 탭으로 쌓고, 닫히면 원래 탭으로 돌아가요
     s.pages.push(p);
   });
+  // PC 창: 직접 조작을 유휴 판단에 넣기 위해 입력 횟수 기록을 붙여요 (첫 이동 전에)
+  if (!REMOTE) await ctx.addInitScript(DESKTOP_INPUT_SCRIPT).catch(() => {});
   const page = ctx.pages()[0] ?? (await ctx.newPage());
   if (!(await waitGuarded(page))) return setPhase(s, "error", "이동 검사를 준비하지 못했어요. 다시 시도해주세요");
   if (!s.pages.includes(page)) s.pages.unshift(page);
@@ -458,14 +460,49 @@ export function statusOf(id: PlatformId) {
   };
 }
 
+/**
+ * PC 설치(원격 화면 아님)에서는 사람이 뜬 창을 직접 조작해서 input API 를 거치지 않아요.
+ * 창 안(모든 프레임)의 클릭·터치·키 입력·스크롤을 세어 두었다가 유휴 검사 때 가져가요(가져가면 0으로).
+ */
+const DESKTOP_INPUT_SCRIPT = `(() => {
+  if (window.__rhInputTake) return;
+  let n = 0;
+  const bump = () => { n++; };
+  for (const t of ["pointerdown", "keydown", "wheel", "touchstart"]) window.addEventListener(t, bump, { capture: true, passive: true });
+  Object.defineProperty(window, "__rhInputTake", { value: () => { const v = n; n = 0; return v; } });
+})();`;
+
+/** PC 창에서 지난 검사 뒤 사람 조작이 있었는지. 응답 없는 화면은 2초만 기다려요 */
+async function desktopInput(s: Session): Promise<boolean> {
+  const frames = s.pages.filter((p) => !p.isClosed()).flatMap((p) => p.frames());
+  const counts = await Promise.all(
+    frames.map((f) =>
+      Promise.race([
+        f.evaluate("typeof window.__rhInputTake === 'function' ? window.__rhInputTake() : 0").catch(() => 0),
+        new Promise((r) => setTimeout(() => r(0), 2000)),
+      ]),
+    ),
+  );
+  return counts.some((v) => Number(v) > 0);
+}
+
 /** 유휴 만료: 사람 조작이 IDLE_MS(기본 10분) 동안 없으면 창을 닫고 잠금을 풀어요 (실패 세션은 메시지만 남아 있다가 같이 정리) */
 function ensureIdleTimer() {
   if (g.__idleTimer) return;
+  let busy = false;
   g.__idleTimer = setInterval(() => {
-    for (const s of [...sessions.values()]) {
-      if (Date.now() - s.lastActive > IDLE_MS)
-        void closeSession(s.id, s.no, `${Math.round(IDLE_MS / 60000)}분 동안 조작이 없어 로그인 창을 자동으로 닫았어요`);
-    }
+    if (busy) return;
+    busy = true;
+    void (async () => {
+      for (const s of [...sessions.values()]) {
+        // PC 창: 창을 직접 조작한 것도 사람 조작으로 쳐요
+        if (!REMOTE && s.ctx && !s.stopping && (await desktopInput(s).catch(() => false))) s.lastActive = Date.now();
+        if (sessions.get(s.id) === s && Date.now() - s.lastActive > IDLE_MS)
+          void closeSession(s.id, s.no, `${Math.round(IDLE_MS / 60000)}분 동안 조작이 없어 로그인 창을 자동으로 닫았어요`);
+      }
+    })().finally(() => {
+      busy = false;
+    });
   }, IDLE_CHECK_MS);
   g.__idleTimer.unref?.();
 }

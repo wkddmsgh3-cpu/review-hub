@@ -47,5 +47,24 @@ t("localhost 이름 거절", !(await E.decide("localhost", 443, fake)).ok);
 t("naver 확인된 주소 허용", g.checkNavigation("naver", "https://new-m.smartplace.naver.com/").ok);
 t("naver 하위 도메인 자동 허용 안 함", !g.checkNavigation("naver", "https://evil.naver.com/").ok);
 t("baemin 확인 안 된 주소 차단", !g.checkNavigation("baemin", "https://biz-member.baemin.com/").ok);
+// 브라우저 프로세스 찾기: 리눅스(ps) / 윈도우(PowerShell) 양쪽 형식
+const B = await import("../../src/lib/platforms/browser.ts");
+const lin = [
+  { pid: 11, args: "/opt/chrome --user-data-dir=/srv/rh/data/browser/naver --headless" },
+  { pid: 12, args: "/opt/chrome --type=renderer --user-data-dir=/srv/rh/data/browser/baemin" },
+  { pid: 13, args: "/opt/chrome --user-data-dir=/srv/rh/data/browser-other/x" },
+  { pid: 14, args: "/opt/chrome --user-data-dir=/srv/other/data/browser/naver" },
+];
+t("리눅스: 리뷰허브 프로필만 찾음", JSON.stringify(B.matchBrowserPids(lin, "/srv/rh/data", false)) === "[11,12]");
+const winJson = JSON.stringify([
+  { ProcessId: 4, CommandLine: null },
+  { ProcessId: 101, CommandLine: '"C:\\Program Files\\chrome.exe" "--user-data-dir=C:\\Users\\Sajang Nim\\review-hub\\data\\browser\\naver" --no-first-run' },
+  { ProcessId: 102, CommandLine: "chrome.exe --type=gpu-process --user-data-dir=c:\\users\\sajang nim\\REVIEW-HUB\\data\\browser\\naver" },
+  { ProcessId: 103, CommandLine: "chrome.exe --user-data-dir=C:\\Users\\other\\data\\browser\\naver" },
+]);
+const wp = B.parseWinProcs(winJson);
+t("윈도우: PowerShell 목록 해석", wp.length === 4 && wp[0].args === "" && wp[1].pid === 101);
+t("윈도우: 따옴표·공백·대소문자 달라도 찾음", JSON.stringify(B.matchBrowserPids(wp, "C:\\Users\\Sajang Nim\\review-hub\\data", true)) === "[101,102]");
+t("윈도우: 프로세스 하나면 객체로 와도 해석", B.parseWinProcs('{"ProcessId":7,"CommandLine":"x"}').length === 1 && B.parseWinProcs("").length === 0);
 console.log(`${pass}/${pass + fail} passed`);
 if (fail) process.exit(1);

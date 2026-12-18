@@ -275,15 +275,56 @@ async function guardRedirects(id: PlatformId, page: Page, blocked: (reason: stri
   await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] });
 }
 
-/** 리뷰허브 프로필(data/browser/*)로 뜬 모든 브라우저 프로세스. ps 실패는 예외로 올려요(확인 불가) */
-function browserProcs(execFileSync: typeof import("node:child_process").execFileSync) {
-  const marker = `--user-data-dir=${path.join(DATA_DIR, "browser")}${path.sep}`;
+/** 프로세스 목록 한 줄: pid 와 실행 인자 */
+export type ProcInfo = { pid: number; args: string };
+
+/**
+ * 리뷰허브 프로필(data/browser/*)로 뜬 프로세스만 골라요. 윈도우는 인자에 따옴표가 붙고(경로에 공백 등)
+ * 경로 대소문자를 구분하지 않아서, 따옴표를 빼고 비교해요.
+ */
+export function matchBrowserPids(procs: ProcInfo[], dataDir: string, win = process.platform === "win32"): number[] {
+  const sep = win ? "\\" : "/";
+  const base = dataDir.replace(/[\\/]+$/, "");
+  let marker = `--user-data-dir=${base}${sep}browser${sep}`;
+  if (win) marker = marker.replace(/\//g, "\\").toLowerCase();
   const pids: number[] = [];
-  for (const line of execFileSync("ps", ["-eo", "pid=,args="]).toString().split("\n")) {
-    const m = line.trim().match(/^(\d+)\s+(.*)$/);
-    if (m && m[2].includes(marker)) pids.push(Number(m[1]));
+  for (const p of procs) {
+    if (!Number.isInteger(p.pid) || p.pid <= 0 || p.pid === process.pid) continue;
+    let a = (p.args ?? "").replace(/"/g, "");
+    if (win) a = a.replace(/\//g, "\\").toLowerCase();
+    if (a.includes(marker)) pids.push(p.pid);
   }
   return pids;
+}
+
+/** 윈도우 PowerShell 출력(ConvertTo-Json) 해석: 프로세스가 하나면 배열이 아니라 객체로 와요 */
+export function parseWinProcs(json: string): ProcInfo[] {
+  const t = json.trim();
+  if (!t) return [];
+  const v = JSON.parse(t) as unknown;
+  const arr = (Array.isArray(v) ? v : [v]) as { ProcessId?: unknown; CommandLine?: unknown }[];
+  return arr.map((p) => ({ pid: Number(p?.ProcessId), args: typeof p?.CommandLine === "string" ? p.CommandLine : "" }));
+}
+
+/** 리뷰허브 프로필(data/browser/*)로 뜬 모든 브라우저 프로세스. 목록 확인 실패는 예외로 올려요(확인 불가) */
+function browserProcs(execFileSync: typeof import("node:child_process").execFileSync) {
+  let procs: ProcInfo[];
+  if (process.platform === "win32") {
+    // 윈도우 PC 설치: ps 가 없어서 PowerShell(윈도우 기본 포함)로 실행 인자까지 읽어요
+    const out = execFileSync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"],
+      { windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: 30_000 },
+    ).toString();
+    procs = parseWinProcs(out);
+  } else {
+    procs = [];
+    for (const line of execFileSync("ps", ["-eo", "pid=,args="], { maxBuffer: 64 * 1024 * 1024 }).toString().split("\n")) {
+      const m = line.trim().match(/^(\d+)\s+(.*)$/);
+      if (m) procs.push({ pid: Number(m[1]), args: m[2] });
+    }
+  }
+  return matchBrowserPids(procs, DATA_DIR);
 }
 
 /**
@@ -304,6 +345,7 @@ export async function killLeftovers(stage: "precheck" | "finish" = "finish"): Pr
     if (!pids.length) break;
     for (const pid of pids) {
       try {
+        // 윈도우에서는 SIGKILL 이 강제 종료(TerminateProcess)로 처리돼요
         process.kill(pid, "SIGKILL");
       } catch {
         /* 이미 종료 */
