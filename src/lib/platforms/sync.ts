@@ -32,7 +32,7 @@ const MAX_BODY = 5 * 1024 * 1024;
  * 바로 리뷰 필드(번호·작성자 별명·별점·내용·메뉴·작성일·답글)만 뽑은 뒤 본문은 버려요.
  * 요청 본문·헤더·쿠키는 읽지 않아요. CAPTURE_RAW=1(진단용)일 때만 주소에 review 가 들어간 응답 원본을 남겨요.
  */
-async function readReviews(id: PlatformId, res: Response): Promise<{ reviews: ExtractedReview[]; raw?: { url: string; body: unknown } } | null> {
+export async function readReviews(id: PlatformId, res: Response): Promise<{ reviews: ExtractedReview[]; raw?: { url: string; body: unknown } } | null> {
   const type = res.request().resourceType();
   if (type !== "xhr" && type !== "fetch") return null;
   if (!(res.headers()["content-type"] || "").includes("json")) return null;
@@ -51,8 +51,10 @@ async function readReviews(id: PlatformId, res: Response): Promise<{ reviews: Ex
     if (buf.length > MAX_BODY) return null;
     const body = JSON.parse(buf.toString("utf8")) as unknown;
     const reviews = extractReviews(body);
-    if (!reviews.length) return null;
-    return { reviews, raw: CAPTURE_RAW && /review/i.test(u.pathname) ? { url: `${u.origin}${u.pathname}`, body } : undefined };
+    // 진단용 원본은 인식 성공과 상관없이 남겨요: 인식기가 모르는 형식일 때가 바로 원본이 필요한 때예요
+    const raw = CAPTURE_RAW && /review/i.test(u.pathname) ? { url: `${u.origin}${u.pathname}`, body } : undefined;
+    if (!reviews.length && !raw) return null;
+    return { reviews, raw };
   } catch {
     return null;
   }

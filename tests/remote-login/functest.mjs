@@ -142,7 +142,7 @@ for (const delay of [150, 1200]) {
 // --- 비정상 종료 복구: 브라우저 강제 종료 ---
 {
   await post({ action: "login" });
-  await waitPhase(["ready", "loaded", "loggedIn"], 60000);
+  await waitPhase(["ready", "loggedIn", "noInput", "blocked", "error"], 60000);
   for (const l of execSync("ps -eo pid=,args=").toString().split("\n")) {
     const m = l.trim().match(/^(\d+)\s+(\S+)(.*)$/);
     if (m && m[2].startsWith("/opt/pw-browsers") && m[3].includes(`--user-data-dir=${DATA}/browser`) && !m[3].includes("--type=")) process.kill(Number(m[1]), "SIGKILL");
@@ -151,7 +151,7 @@ for (const delay of [150, 1200]) {
   check("브라우저 강제 종료 → 실패 사유 표시", w.st?.phase === "error", `${w.st?.message} (${w.ms}ms)`);
   check("강제 종료 후 잠금 해제", lockFree(), "");
   await post({ action: "login" });
-  const w2 = await waitPhase(["ready", "loaded", "loggedIn"], 60000);
+  const w2 = await waitPhase(["ready", "loggedIn", "noInput", "blocked", "error"], 60000);
   await sleep(1000);
   check("다시 시도 → 정상, 브라우저 누적 없음", w2.st?.phase === "ready" && browserMains() === 1, `phase=${w2.st?.phase} 브라우저 ${browserMains()}개`);
 }
@@ -172,7 +172,7 @@ for (const delay of [150, 1200]) {
   pids.forEach((p) => { try { process.kill(Number(p), "SIGCONT"); } catch {} });
   await sleep(1000);
   await post({ action: "login" });
-  const w = await waitPhase(["ready", "loaded", "loggedIn"], 60000);
+  const w = await waitPhase(["ready", "loggedIn", "noInput", "blocked", "error"], 60000);
   await sleep(1000);
   check("멈춤 후 다시 시도 → 정상, 브라우저 1개", w.st?.phase === "ready" && browserMains() === 1, `phase=${w.st?.phase} 브라우저 ${browserMains()}개`);
 }

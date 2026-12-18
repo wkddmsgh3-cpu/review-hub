@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db, nowIso } from "@/lib/db";
 import { fail } from "@/lib/http";
 import { startLogin } from "@/lib/platforms/remote";
+import { guardRemoteApi } from "@/lib/request-guard";
 import type { PlatformId } from "@/lib/platforms/registry";
 
 type Row = { id: string; platform: PlatformId; demo: number };
@@ -25,6 +26,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         db().prepare("UPDATE reviews SET draft = ? WHERE id = ?").run(body.text ?? "", id);
         break;
       case "open": {
+        // 브라우저를 띄우는 동작이라 연결 화면과 같은 원격 보호를 거쳐요 (서버 모드에 앱 비밀번호가 없으면 거부)
+        const denied = await guardRemoteApi(req, { mutating: true });
+        if (denied) return denied;
         if (row.demo) throw new Error("샘플 리뷰라서 실제 플랫폼 페이지가 없어요");
         startLogin(row.platform);
         break;
