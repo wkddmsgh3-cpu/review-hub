@@ -7,6 +7,7 @@ import { PLATFORMS } from "@/lib/platforms/registry";
 import { REMOTE, profileDir } from "@/lib/platforms/browser";
 import { displayUrl } from "@/lib/platforms/guard";
 import { getSession, statusOf } from "@/lib/platforms/remote";
+import { cleanupStuck } from "@/lib/platforms/cleanup";
 
 export async function GET(req: Request) {
   await connection();
@@ -20,6 +21,7 @@ export async function GET(req: Request) {
   const status = Object.fromEntries(rows.map((r) => [r.key.replace("syncStatus_", ""), JSON.parse(r.value)]));
   return NextResponse.json({
     remote: REMOTE,
+    cleanup: cleanupStuck(),
     platforms: PLATFORMS.map((p) => ({
       ...p,
       reviewUrl: displayUrl(s[`reviewUrl_${p.id}`]) || "",

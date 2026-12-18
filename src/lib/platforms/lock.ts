@@ -16,7 +16,9 @@ import { DATA_DIR } from "../db";
  *  - 이 파일들은 서버가 켜져 있을 때 지우면 안 돼요.
  */
 export type Purpose = "login" | "sync";
-export type LockInfo = { owner: string; pid: number; platform: string; purpose: Purpose; at: number };
+/** 브라우저 종료를 확인하지 못해 잠금을 붙잡아 둔 상태 (안내용) */
+export type StuckInfo = { reason: string; since: number; attempts: number; nextCheckAt: number };
+export type LockInfo = { owner: string; pid: number; platform: string; purpose: Purpose; at: number; stuck?: StuckInfo };
 
 const LOCK_DB = path.join(DATA_DIR, "browser-lock.db");
 const INFO_FILE = path.join(DATA_DIR, "browser-lock.info");
@@ -80,6 +82,14 @@ export function tryAcquire(owner: string, platform: string, purpose: Purpose): L
   held.set(owner, { db, info });
   writeInfo(info);
   return info;
+}
+
+/** 정리 실패로 잠금을 계속 쥐고 있다는 안내를 남겨요 (잠금 자체는 그대로). null 이면 안내를 지워요 */
+export function markStuck(owner: string, stuck: StuckInfo | null) {
+  const h = held.get(owner);
+  if (!h) return;
+  h.info = stuck ? { ...h.info, stuck } : { ...h.info, stuck: undefined };
+  writeInfo(h.info);
 }
 
 /** 이 프로세스가 owner 로 잠금을 쥐고 있는지 */

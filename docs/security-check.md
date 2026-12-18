@@ -73,3 +73,20 @@ sudo npm ci && sudo npm run build && sudo systemctl restart review-hub
 
 롤백하면 로그인 창 기록이 다시 켜지니, 문제가 해결되면 `sudo git checkout main` 후 앱 업데이트로 최신 버전으로 다시 올려주세요.
 (롤백 상태에서는 앱의 업데이트 버튼이 동작하지 않아요. `git checkout main` 을 먼저 해야 해요.)
+
+## 7. 브라우저 종료 확인 실패 복구 (관리자)
+
+연결 화면에 "이전 브라우저가 꺼졌는지 확인하지 못해서 로그인 창과 리뷰 수집을 잠시 막아뒀어요"가 보이면,
+앱이 남은 브라우저를 강제 종료했지만 사라졌는지 확인하지 못한 상태예요. 이때는 잠금을 일부러 풀지 않아서
+브라우저가 두 개 뜨지 않아요. 앱이 15초마다(5분 뒤부터는 1분마다) 스스로 다시 확인하고, 확인되면 바로 풀려요.
+
+몇 분이 지나도 그대로면:
+
+```bash
+ps -eo pid,stat,args | grep 'data/browser/' | grep -v grep   # 남은 브라우저 확인 (STAT 이 D 면 디스크·메모리 대기 중)
+free -m                                                       # 메모리·스왑이 꽉 찼는지 확인
+sudo systemctl restart review-hub                             # 서비스 재시작: 잠금은 운영체제가 풀어요
+```
+
+- 재시작 뒤 첫 실행 전에 앱이 남은 브라우저를 다시 정리·확인하고, 남아 있으면 새 브라우저를 띄우지 않아요.
+- 재시작으로도 안 되면 서버 재부팅이 필요해요. 잠금 파일(browser-lock.db·browser-lock.info)은 지우지 마세요.

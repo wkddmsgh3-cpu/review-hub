@@ -6,6 +6,7 @@ import { platform, type PlatformId } from "@/lib/platforms/registry";
 import { safeMessage } from "@/lib/platforms/guard";
 import { closeSession, getSession, input, savableCurrentUrl, startLogin, statusOf, type InputCmd } from "@/lib/platforms/remote";
 import { syncPlatform } from "@/lib/platforms/sync";
+import { cleanupStuck, recheckLocal } from "@/lib/platforms/cleanup";
 
 /**
  * action:
@@ -14,6 +15,7 @@ import { syncPlatform } from "@/lib/platforms/sync";
  *  - close: 창 닫기 (로그인 상태는 유지)
  *  - input: 원격 조작
  *  - sync: 지금 리뷰 가져오기
+ *  - recheck: 브라우저 종료를 확인하지 못해 막아둔 상태를 지금 다시 확인
  */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const denied = await guardRemoteApi(req, { mutating: true });
@@ -46,6 +48,20 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       }
       case "sync":
         return NextResponse.json(await syncPlatform(pid));
+      case "recheck": {
+        const r = await recheckLocal();
+        const left = cleanupStuck();
+        return NextResponse.json({
+          ok: true,
+          ...r,
+          cleanup: left,
+          message: !left
+            ? "브라우저 종료를 확인했어요. 다시 사용할 수 있어요"
+            : r.checked
+              ? `아직 확인되지 않았어요 (${left.reason}). 계속되면 서버를 재시작해주세요`
+              : "리뷰 수집 쪽에서 자동으로 다시 확인하고 있어요. 계속되면 서버를 재시작해주세요",
+        });
+      }
       default:
         throw new Error("알 수 없는 동작");
     }

@@ -113,6 +113,43 @@ await browser.close();
   const hitsBefore = aHits.length;
   await p4.click("#c");
   await sleep(2000);
+  // 코드로 새 탭을 열 때: 준비 전 이동은 막고(리다이렉트 단계 검사를 보장할 수 없어서), 준비를 기다리면 정상 이동
+  const { waitGuarded } = await import("../../src/lib/platforms/browser.ts");
+  const fresh = await chromium.launch({ executablePath: exe, args: [`--host-resolver-rules=${rules}`, "--no-proxy-server"] });
+  const cf = await fresh.newContext({ ignoreHTTPSErrors: true });
+  await cf.newPage();
+  const whyF: string[] = [];
+  await installNavigationGuard(cf, "naver", (r) => whyF.push(r));
+  const goR = (p: import("playwright-core").Page, u: string) => p.goto(u).then((r) => `${r?.status()}`, (e: Error) => e.message.split("\n")[0].replace(/ at .*/, ""));
+  // 검사 준비가 끝나기 전(1초 지연)에 바로 이동하는 새 탭 → 보내기 전에 막아요
+  const slowB = await chromium.launch({ executablePath: exe, args: [`--host-resolver-rules=${rules}`, "--no-proxy-server"] });
+  const cs = await slowB.newContext({ ignoreHTTPSErrors: true });
+  await cs.newPage();
+  const { guardRedirectsForTest: gr } = await import("../../src/lib/platforms/browser.ts");
+  await installNavigationGuard(cs, "naver", () => {}, async (id, pg, bl) => { if (cs.pages().length > 1) await sleep(1000); await gr(id, pg, bl); });
+  let evilBefore = evilHits.length;
+  const raw = await cs.newPage();
+  const rawR = await goR(raw, "https://nid.naver.com/start");
+  t("새 탭을 검사 준비 전에 바로 이동 → 보내기 전에 막음", rawR.includes("ERR_BLOCKED_BY_CLIENT") && evilHits.length === evilBefore, `${rawR} 공격 서버 도달 ${evilHits.length - evilBefore}회`);
+  await slowB.close();
+  const results: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const np = await cf.newPage();
+    const ok = await waitGuarded(np);
+    results.push(ok ? await goR(np, "https://new.smartplace.naver.com/after-login") : "준비 실패");
+    await np.close();
+  }
+  t("새 탭 준비를 기다린 뒤 허용 주소 이동 → 정상 (5회)", results.every((r) => r === "200"), results.join(","));
+  evilBefore = evilHits.length;
+  const np3 = await cf.newPage();
+  await waitGuarded(np3);
+  const redirR = await goR(np3, "https://nid.naver.com/start");
+  t("준비된 새 탭: 허용→허용→비허용 리다이렉트 보내기 전 차단", redirR.includes("ERR_BLOCKED_BY_CLIENT") && evilHits.length === evilBefore, `${redirR} 공격 서버 도달 ${evilHits.length - evilBefore}회`);
+  const np2 = await cf.newPage();
+  await waitGuarded(np2);
+  const evilR = await goR(np2, "https://evil.example/x");
+  t("준비된 새 탭: 비허용 주소 차단", evilR.includes("ERR_BLOCKED_BY_CLIENT"), evilR);
+  await fresh.close();
   t("팝업 검사 준비 실패 → 팝업 닫고 이동 안 함", c4.pages().length === 1 && !aHits.slice(hitsBefore).some((h) => h.includes("popup-ok")), `열린 탭 ${c4.pages().length}, ${why4.join(" / ")}`);
   await b4.close();
 }

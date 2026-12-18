@@ -16,17 +16,21 @@ type P = {
   lastSync: { status: string; message: string; at: string } | null;
 };
 
+type Cleanup = { platform: string; purpose: string; reason: string; since: number; attempts: number; nextCheckAt: number } | null;
+
 export default function ConnectionsPage() {
   const [list, setList] = useState<P[] | null>(null);
+  const [cleanup, setCleanup] = useState<Cleanup>(null);
   const [remote, setRemote] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const clearToast = useCallback(() => setToast(null), []);
 
   const load = useCallback(() => {
-    api<{ platforms: P[]; remote: boolean }>("/api/platforms").then((d) => {
+    api<{ platforms: P[]; remote: boolean; cleanup?: Cleanup }>("/api/platforms").then((d) => {
       setList(d.platforms);
       setRemote(d.remote);
+      setCleanup(d.cleanup ?? null);
     }).catch((e) => setToast(e.message));
   }, []);
   useEffect(() => {
@@ -38,7 +42,8 @@ export default function ConnectionsPage() {
   async function act(id: string, action: string) {
     setBusy(`${id}:${action}`);
     try {
-      const r = await api<{ found?: number; added?: number; url?: string }>(`/api/platforms/${id}`, { method: "POST", json: { action } });
+      const r = await api<{ found?: number; added?: number; url?: string; message?: string }>(`/api/platforms/${id}`, { method: "POST", json: { action } });
+      if (action === "recheck") setToast(r.message ?? "다시 확인했어요");
       if (action === "sync") setToast(r.found ? `리뷰 ${r.found}개 확인 (새 리뷰 ${r.added}개)` : "리뷰를 자동 인식하지 못했어요. 아래 안내를 봐주세요");
       if (action === "save-url") setToast("리뷰 페이지로 저장했어요");
       if (action === "login") setToast(remote ? "아래에서 로그인 창을 여는 중이에요" : "PC에 브라우저 창이 열렸어요");
@@ -59,6 +64,17 @@ export default function ConnectionsPage() {
         <p>② 그 창에서 <b>리뷰 관리 페이지</b>로 이동한 뒤, 여기서 <b>이 페이지를 리뷰 페이지로 저장</b>을 눌러주세요.</p>
         <p>③ <b>창 닫기</b> 후 <b>지금 리뷰 가져오기</b>를 눌러 확인해요. 이후에는 자동으로 가져와요.</p>
       </div>
+
+      {cleanup && (
+        <div className="card mb-4 border border-red-300 bg-red-50 p-4 text-sm text-red-900" role="alert">
+          <p className="font-semibold">이전 브라우저가 꺼졌는지 확인하지 못해서 로그인 창과 리뷰 수집을 잠시 막아뒀어요</p>
+          <p className="mt-1 text-xs">원인: {cleanup.reason} · {timeAgo(new Date(cleanup.since).toISOString())}부터 · 자동 재확인 {cleanup.attempts}회</p>
+          <p className="mt-1 text-xs">자동으로 계속 다시 확인해요. 바로 확인하려면 아래 버튼을 눌러주세요. 몇 분이 지나도 그대로면 서버를 재시작해야 해요(관리자 안내: docs/security-check.md 7번).</p>
+          <button className="btn mt-2" disabled={!!busy} onClick={() => act(cleanup.platform, "recheck")}>
+            종료 다시 확인
+          </button>
+        </div>
+      )}
 
       {!list ? (
         <p className="text-ink-2">불러오는 중…</p>

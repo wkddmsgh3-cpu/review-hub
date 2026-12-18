@@ -1,7 +1,8 @@
 import type { BrowserContext, CDPSession, Page } from "playwright-core";
 import { checkNavigation, displayUrl, safeMessage, storableUrl } from "./guard";
-import { closeOrKill, launchContext, MOBILE, REMOTE } from "./browser";
-import { acquireWithWait, readLock, releaseLock } from "./lock";
+import { closeOrKill, killLeftovers, launchContext, MOBILE, REMOTE, waitGuarded } from "./browser";
+import { cleanupStuck, finishBrowser, stuckMessage } from "./cleanup";
+import { acquireWithWait, readLock } from "./lock";
 import { platform, type PlatformId } from "./registry";
 
 /**
@@ -80,7 +81,8 @@ const RUN_SETTLE_MS = 30_000;
  *  2) 브라우저 실행이 진행 중이면 끝날 때까지 기다려서 닫을 대상을 확정
  *  3) 브라우저를 닫고, 닫기가 실패·지연되면 프로세스를 강제 종료하고 사라졌는지 확인
  *  4) 실행 흐름(run)이 끝나길 기다림
- *  5) 그 다음에만 잠금 해제 → 이전 실행이 남아 있는 동안 워커나 다음 세션이 브라우저를 띄우지 못해요
+ *  5) 종료가 확인된 경우에만 잠금 해제 (finishBrowser). 확인 결과가 false 거나 확인 중 예외면
+ *     잠금을 쥔 채 이유를 남기고 백그라운드에서 다시 확인해요 → 그동안 워커나 다음 세션이 브라우저를 띄우지 못해요
  */
 function teardown(s: Session): Promise<void> {
   s.stopping = true;
@@ -92,16 +94,15 @@ function teardown(s: Session): Promise<void> {
     if (s.launching) ctx = (await s.launching.catch(() => undefined)) ?? ctx;
     s.ctx = undefined;
     s.pages = [];
-    try {
-      if (ctx) await closeOrKill(ctx, s.id);
-      if (s.run) {
-        let timer: NodeJS.Timeout | undefined;
-        await Promise.race([s.run.catch(() => {}), new Promise((r) => (timer = setTimeout(r, RUN_SETTLE_MS)))]);
-        clearTimeout(timer);
-      }
-    } finally {
-      releaseLock(s.owner);
+    // 브라우저를 띄운 적 없어도(실행 실패 등) 남은 프로세스가 없는지 확인해요
+    const verified = (async () => (ctx ? closeOrKill(ctx, s.id) : killLeftovers()))();
+    verified.catch(() => {});
+    if (s.run) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([s.run.catch(() => {}), new Promise((r) => (timer = setTimeout(r, RUN_SETTLE_MS)))]);
+      clearTimeout(timer);
     }
+    await finishBrowser(s.owner, s.id, () => verified);
   })();
   return s.teardown;
 }
@@ -181,6 +182,8 @@ async function run(s: Session) {
     "login",
     45_000,
     (busy) => {
+      // 종료 확인 실패로 잠금이 붙잡혀 있으면 기다리지 않고 이유를 바로 보여줘요
+      if (busy?.stuck) return setPhase(s, "error", stuckMessage(busy.stuck));
       setPhase(s, "queued", busy ? `리뷰 자동 수집(${platform(busy.platform)?.short ?? busy.platform})이 끝나길 기다리는 중이에요` : "");
     },
     () => stopped(s),
@@ -220,6 +223,7 @@ async function run(s: Session) {
     s.pages.push(p);
   });
   const page = ctx.pages()[0] ?? (await ctx.newPage());
+  if (!(await waitGuarded(page))) return setPhase(s, "error", "이동 검사를 준비하지 못했어요. 다시 시도해주세요");
   if (!s.pages.includes(page)) s.pages.unshift(page);
 
   setPhase(s, "navigating");
@@ -419,8 +423,9 @@ export function statusOf(id: PlatformId) {
     const c = closedWhy.get(id);
     return {
       open: false as const,
-      busy: lock && lock.purpose === "sync" ? `리뷰 자동 수집 중(${platform(lock.platform)?.short ?? lock.platform})` : null,
+      busy: lock && lock.purpose === "sync" && !lock.stuck ? `리뷰 자동 수집 중(${platform(lock.platform)?.short ?? lock.platform})` : null,
       closed: c && Date.now() - c.at < 30 * 60 * 1000 ? c.why : null,
+      cleanup: cleanupStuck(),
     };
   }
   // 상태 조회는 자동 요청이라 유휴 시간을 연장하지 않아요
@@ -436,6 +441,7 @@ export function statusOf(id: PlatformId) {
     url: displayUrl(targetPage(s)?.url()),
     popup: s.pages.filter((p) => !p.isClosed()).length > 1,
     idleLeftMs: Math.max(0, IDLE_MS - (now - s.lastActive)),
+    cleanup: cleanupStuck(),
   };
 }
 

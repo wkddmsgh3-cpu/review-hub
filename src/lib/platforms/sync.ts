@@ -3,10 +3,11 @@ import path from "node:path";
 import type { Page, Response } from "playwright-core";
 import { DATA_DIR, db, log, nowIso } from "../db";
 import { getSettings } from "../settings";
-import { closeOrKill, launchContext } from "./browser";
+import { closeOrKill, killLeftovers, launchContext, waitGuarded } from "./browser";
+import { finishBrowser, stuckMessage } from "./cleanup";
 import { extractReviews, type ExtractedReview } from "./extract";
 import { ALLOWED_HOSTS, checkNavigation, safeMessage } from "./guard";
-import { readLock, releaseLock, tryAcquire } from "./lock";
+import { readLock, tryAcquire } from "./lock";
 import { platform, type PlatformId } from "./registry";
 
 const CAPTURE_DIR = path.join(DATA_DIR, "captures");
@@ -110,6 +111,7 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
   const owner = `sync:${process.pid}:${id}:${Date.now()}`;
   if (!tryAcquire(owner, id, "sync")) {
     const busy = readLock();
+    if (busy?.stuck) throw new BrowserBusyError(`${info.name}: ${stuckMessage(busy.stuck)}`);
     throw new BrowserBusyError(
       busy?.purpose === "login"
         ? `${info.name}: 로그인 창이 열려 있어서 수집을 미뤘어요. 창을 닫으면 다시 가져와요`
@@ -124,7 +126,9 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
   let ctx;
   try {
     ctx = await launchContext(id, { headless: true });
-    const page = await ctx.newPage();
+    // 첫 탭은 실행 때 이동 검사가 걸려 있어요. 새 탭을 열면 검사가 준비된 뒤에만 이동해요
+    const page = ctx.pages()[0] ?? (await ctx.newPage());
+    if (!(await waitGuarded(page))) throw new Error(`${info.name}: 이동 검사를 준비하지 못했어요. 다시 시도해주세요`);
     page.on("response", (res) => {
       pending.push(
         readReviews(id, res)
@@ -160,11 +164,9 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
   } finally {
     raws.length = 0;
     seen.clear();
-    try {
-      if (ctx) await closeOrKill(ctx, id);
-    } finally {
-      releaseLock(owner);
-    }
+    // 종료가 확인돼야 잠금을 풀어요. 확인 실패면 잠금을 쥔 채 자동 재확인 (cleanup.ts)
+    const c = ctx;
+    await finishBrowser(owner, id, () => (c ? closeOrKill(c, id) : killLeftovers()));
   }
 }
 
