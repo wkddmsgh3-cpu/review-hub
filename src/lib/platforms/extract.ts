@@ -17,10 +17,10 @@ type Obj = Record<string, unknown>;
 
 const TEXT_KEYS = ["contents", "content", "reviewContents", "reviewContent", "reviewText", "comment", "body", "text", "review", "message"];
 const RATING_KEYS = ["rating", "starScore", "starPoint", "score", "star", "stars", "totalScore", "reviewScore", "rate", "grade", "point"];
-const ID_KEYS = ["reviewId", "reviewNo", "reviewSeq", "reviewKey", "reviewIdx", "id", "idNo", "no", "seq"];
+const ID_KEYS = ["orderReviewId", "reviewId", "reviewNo", "reviewSeq", "reviewKey", "reviewIdx", "id", "idNo", "no", "seq"];
 const AUTHOR_KEYS = ["nickname", "nickName", "memberNickname", "memberNickName", "writerNickname", "writerName", "authorName", "author", "userName", "customerName", "writer", "name"];
 const DATE_KEYS = ["createdAt", "createdDate", "createDate", "created", "regDate", "regDt", "registeredAt", "writeDate", "writtenAt", "reviewDate", "created_at", "date"];
-const MENU_KEYS = ["menus", "menu", "menuName", "menuNames", "orderMenus", "orderMenu", "orderedMenu", "items", "foods", "orderItems"];
+const MENU_KEYS = ["menus", "menu", "menuName", "menuNames", "orderMenus", "orderMenu", "orderedMenu", "items", "foods", "orderItems", "orderInfo"];
 const REPLY_KEYS = ["ownerReply", "ceoReply", "ceoComment", "ownerComment", "bossComment", "storeReply", "reply", "replies", "comments", "answer", "replyContent", "ownerComments"];
 
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -76,7 +76,7 @@ function menuOf(v: unknown): string | null {
   if (typeof v === "string") return v;
   if (Array.isArray(v)) {
     const names = v
-      .map((m) => (typeof m === "string" ? m : isObj(m) ? pick(m, ["menuName", "name", "title", "foodName"], 1) : null))
+      .map((m) => (typeof m === "string" ? m : isObj(m) ? pick(m, ["menuName", "dishName", "name", "title", "foodName"], 1) : null))
       .filter((x): x is string => typeof x === "string");
     return names.length ? names.join(", ") : null;
   }
@@ -88,7 +88,9 @@ function looksLikeReview(o: Obj) {
   const hasText = typeof t === "string";
   const hasRating = ratingOf(pick(o, RATING_KEYS, 1)) !== null;
   const hasId = pick(o, ID_KEYS, 0) !== undefined;
-  return hasText && (hasRating || hasId);
+  // 별점만 남긴 리뷰(내용 없음)도 리뷰 전용 번호가 있으면 리뷰로 봐요 (예: 쿠팡이츠 orderReviewId)
+  const strongId = pick(o, ["orderReviewId", "reviewId", "reviewNo"], 0) !== undefined;
+  return (hasText && (hasRating || hasId)) || (strongId && hasRating);
 }
 
 function toReview(o: Obj): ExtractedReview | null {

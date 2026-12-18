@@ -5,6 +5,7 @@ import { DATA_DIR, db, log, nowIso } from "../db";
 import { getSettings } from "../settings";
 import { closeOrKill, killLeftovers, launchContext, testNumber, waitGuarded } from "./browser";
 import { finishBrowser, stuckMessage } from "./cleanup";
+import { fetchCoupangReviews, isCoupangSearch } from "./coupang";
 import { extractReviews, type ExtractedReview } from "./extract";
 import { ALLOWED_HOSTS, checkNavigation, safeMessage } from "./guard";
 import { readLock, tryAcquire } from "./lock";
@@ -142,6 +143,9 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
           .catch(() => {}),
       );
     });
+    // 쿠팡이츠: 리뷰 화면이 보내는 첫 리뷰 요청(오늘 하루치)을 잡아 두었다가 최근 기간을 더 불러와요 (coupang.ts)
+    const coupangFirst =
+      id === "coupangeats" ? page.waitForRequest((r) => isCoupangSearch(r.url()), { timeout: 40_000 }).catch(() => null) : null;
     await page.goto(nav.url.toString(), { waitUntil: "domcontentloaded", timeout: 45000 });
     await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
     const hold = testNumber("REVIEWHUB_TEST_SYNC_HOLD_MS"); // 시험 서버에서만: 수집 브라우저를 오래 열어 둠
@@ -150,13 +154,20 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
     if (/login|signin|auth/i.test(now.pathname + now.hostname)) {
       throw new Error(`${info.name}: 로그인이 풀렸어요. 연결 화면에서 다시 로그인해주세요`);
     }
-    await autoScroll(page);
+    let coupangNote = "";
+    if (coupangFirst) {
+      const r = await fetchCoupangReviews(page, await coupangFirst);
+      coupangNote = r.error ? ` (쿠팡 리뷰 조회: ${r.error})` : ` (쿠팡 리뷰 ${r.pages}쪽 조회, 전체 ${r.total ?? "?"}개)`;
+      log("sync", r.error ? "warn" : "info", `${info.name}: 리뷰 조회 ${r.pages}쪽, 전체 ${r.total ?? "?"}개${r.error ? `, 오류: ${r.error}` : ""}`);
+    } else {
+      await autoScroll(page);
+    }
     await Promise.all(pending);
 
     const list = [...seen.values()];
     if (CAPTURE_RAW && raws.length) saveRawCapture(id, raws);
     const added = upsertReviews(id, list);
-    if (list.length === 0) log("sync", "warn", `${info.name}: 리뷰를 자동 인식하지 못했어요`);
+    if (list.length === 0) log("sync", "warn", `${info.name}: 리뷰를 자동 인식하지 못했어요${coupangNote}`);
     else log("sync", "info", `${info.name}: 리뷰 ${list.length}개 확인, 새 리뷰 ${added}개`);
     saveSettingsStatus(id, list.length ? "ok" : "empty");
     return { platform: id, found: list.length, added };
