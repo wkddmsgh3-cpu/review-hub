@@ -49,7 +49,7 @@ function textOf(v: unknown): string | null {
   return null;
 }
 
-function ratingOf(v: unknown): number | null {
+export function ratingOf(v: unknown): number | null {
   const n = typeof v === "number" ? v : typeof v === "string" ? parseFloat(v) : NaN;
   if (!isFinite(n) || n < 0) return null;
   if (n <= 5) return n;
@@ -58,7 +58,7 @@ function ratingOf(v: unknown): number | null {
   return null;
 }
 
-function dateOf(v: unknown): string | null {
+export function dateOf(v: unknown): string | null {
   if (typeof v === "number") {
     const ms = v > 1e12 ? v : v * 1000;
     const d = new Date(ms);
@@ -83,7 +83,11 @@ function menuOf(v: unknown): string | null {
   return null;
 }
 
+/** 'AI 답글 추천'처럼 답글 후보 목록은 리뷰가 아니에요 (예: 네이버 reviewReplyCandidates) */
+const REPLY_CANDIDATE_KEYS = ["personaTypeKey", "personaLengthKey", "lengthPolicy", "isOutdated"];
+
 function looksLikeReview(o: Obj) {
+  if (REPLY_CANDIDATE_KEYS.some((k) => k in o)) return false;
   const t = pick(o, TEXT_KEYS, 1);
   const hasText = typeof t === "string";
   const hasRating = ratingOf(pick(o, RATING_KEYS, 1)) !== null;
