@@ -27,7 +27,7 @@ fi
 
 timedatectl set-timezone Asia/Seoul || true
 apt-get update
-apt-get install -y curl git ca-certificates debian-keyring debian-archive-keyring apt-transport-https gnupg fonts-noto-cjk
+apt-get install -y curl git ca-certificates debian-keyring debian-archive-keyring apt-transport-https gnupg fonts-noto-cjk xvfb
 
 if ! command -v node >/dev/null || [ "$(node -v | cut -c2-3)" -lt 22 ]; then
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
