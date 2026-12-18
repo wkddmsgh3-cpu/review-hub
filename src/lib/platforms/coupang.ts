@@ -14,6 +14,9 @@ export const COUPANG_SEARCH_PATH = "/api/v1/merchant/reviews/search";
 export const COUPANG_DAYS = Math.max(1, Math.min(180, Number(process.env.COUPANG_REVIEW_DAYS) || 30));
 const PAGE_SIZE = 5;
 const MAX_PAGES = 40;
+/** 한 쪽(요청+본문 읽기) 시간 제한과 전체 조회 기한. 넘으면 멈추고 브라우저 정리·잠금 해제로 넘어가요 */
+const requestMs = () => Math.max(1000, Number(process.env.COUPANG_REQUEST_TIMEOUT_MS) || 15_000);
+const totalMs = () => Math.max(2000, Number(process.env.COUPANG_TOTAL_TIMEOUT_MS) || 120_000);
 
 /** 한국 시간 기준 yyyy-MM-dd (오늘에서 daysAgo 일 전) */
 export function kstDate(daysAgo = 0, now = Date.now()) {
@@ -65,24 +68,41 @@ export type CoupangFetchResult = { storeId: string | null; pages: number; total:
 export async function fetchCoupangReviews(page: Page, firstRequest: Request | null, days = COUPANG_DAYS): Promise<CoupangFetchResult> {
   if (!firstRequest) return { storeId: null, pages: 0, total: null, error: "리뷰 화면이 리뷰를 불러오지 않았어요 (가게가 선택된 리뷰 화면인지 확인해주세요)" };
   const headers = reusableHeaders(await firstRequest.allHeaders().catch(() => firstRequest.headers()));
+  const deadline = Date.now() + totalMs();
   for (const d of [days, 7]) {
     const params = searchParamsFrom(firstRequest.url(), d);
     if (!params) return { storeId: null, pages: 0, total: null, error: "가게 번호를 찾지 못했어요" };
-    const r = await page.evaluate(
-      async ({ path, query, headers, size, maxPages }) => {
+    const left = deadline - Date.now();
+    if (left <= 0) return { storeId: params.get("storeId"), pages: 0, total: null, error: "조회 시간이 너무 오래 걸렸어요" };
+    const run = page.evaluate(
+      async ({ path, query, headers, size, maxPages, reqMs, until }) => {
         let pages = 0;
         let total: number | null = null;
         for (let n = 1; n <= maxPages; n++) {
+          if (Date.now() > until) return { pages, total, error: "조회 시간이 너무 오래 걸렸어요" };
           const q = new URLSearchParams(query);
           q.set("page", String(n));
-          const res = await fetch(`${path}?${q}`, { headers, credentials: "same-origin" });
-          pages++;
-          if (!res.ok) return { pages, total, error: `HTTP ${res.status}` };
-          const j = await res.json().catch(() => null);
+          // 요청과 본문 읽기 모두 이 시간 안에 끝나야 해요 (중단 신호는 본문 읽기도 멈춰요)
+          const ac = new AbortController();
+          const timer = setTimeout(() => ac.abort(), Math.min(reqMs, Math.max(1, until - Date.now())));
+          let j: { error?: { message?: string }; data?: unknown } | null = null;
+          try {
+            const res = await fetch(`${path}?${q}`, { headers, credentials: "same-origin", signal: ac.signal });
+            pages++;
+            if (!res.ok) return { pages, total, error: `HTTP ${res.status}` };
+            j = await res.json().catch((e) => {
+              if (ac.signal.aborted) throw e;
+              return null;
+            });
+          } catch {
+            return { pages, total, error: ac.signal.aborted ? "쿠팡 응답이 없어서 멈췄어요" : "요청을 보내지 못했어요" };
+          } finally {
+            clearTimeout(timer);
+          }
           if (!j || j.error) return { pages, total, error: j?.error?.message || "응답을 읽지 못했어요" };
-          const data = j.data ?? j;
+          const data = (j.data ?? j) as { content?: unknown; total?: unknown };
           const content = Array.isArray(data?.content) ? data.content : [];
-          if (typeof data?.total === "number") total = data.total;
+          if (typeof data?.total === "number") total = data.total as number;
           if (!content.length) break;
           if (total !== null && n * size >= total) break;
           // 화면이 스크롤로 더 불러오는 것과 비슷한 간격
@@ -90,10 +110,19 @@ export async function fetchCoupangReviews(page: Page, firstRequest: Request | nu
         }
         return { pages, total, error: undefined as string | undefined };
       },
-      { path: COUPANG_SEARCH_PATH, query: params.toString(), headers, size: PAGE_SIZE, maxPages: MAX_PAGES },
+      { path: COUPANG_SEARCH_PATH, query: params.toString(), headers, size: PAGE_SIZE, maxPages: MAX_PAGES, reqMs: requestMs(), until: Date.now() + left },
     );
-    // 기간이 너무 길다고 거절되면 7일로 한 번 더
-    if (r.error && r.pages <= 1 && d !== 7) continue;
+    // 화면이 멈춰 page.evaluate 자체가 끝나지 않을 때를 위한 바깥쪽 기한 (넘으면 수집 쪽이 브라우저를 닫아요)
+    let timer: NodeJS.Timeout | undefined;
+    const r = await Promise.race([
+      run,
+      new Promise<{ pages: number; total: null; error: string }>((ok) => {
+        timer = setTimeout(() => ok({ pages: 0, total: null, error: "조회 시간이 너무 오래 걸렸어요" }), left + 5000);
+      }),
+    ]).finally(() => clearTimeout(timer));
+    run.catch(() => {});
+    // 첫 쪽에서 쿠팡이 기간을 거절하면 7일로 한 번 더 (응답 없음·시간 초과는 다시 하지 않아요)
+    if (r.error && r.pages === 1 && d !== 7 && !/멈췄|오래|보내지 못/.test(r.error)) continue;
     return { storeId: params.get("storeId"), ...r };
   }
   return { storeId: null, pages: 0, total: null, error: "알 수 없는 오류" };

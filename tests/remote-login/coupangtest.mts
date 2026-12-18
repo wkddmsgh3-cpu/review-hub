@@ -40,7 +40,7 @@ t("별점만 있는 리뷰도 인식", ex[1]?.extId === "9002" && ex[1]?.content
 // 3) 실제 수집 흐름: 가짜 리뷰 화면은 처음에 '오늘'만 불러와요
 const ago = [0, 1, 2, 3, 5, 8, 10, 15, 20, 25, 29, 35, 45];
 const all = ago.map((d, i) => ({ orderReviewId: 5000 + i, rating: (i % 5) + 1, comment: i === 4 ? null : `리뷰 ${i}`, customerName: `손님${i}`, createdAt: `${C.kstDate(d)}T12:00:00`, orderInfo: [{ dishName: `메뉴${i}` }], replies: i % 3 ? [] : [{ orderReviewReplyId: i, comment: `답글 ${i}` }], statusType: "EXPOSE" }));
-let mode: "ok" | "limit7" | "nofetch" = "ok";
+let mode: "ok" | "limit7" | "nofetch" | "stall" = "ok";
 const calls: string[] = [];
 let headerMissing = 0;
 (globalThis as Record<string, unknown>).__reviewhubTestContext = async (ctx: import("playwright-core").BrowserContext) => {
@@ -56,6 +56,8 @@ let headerMissing = 0;
     const days = (Date.parse(end) - Date.parse(start)) / 86400_000;
     if (mode === "limit7" && days > 7) return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: null, error: { message: "조회 기간 초과" } }) });
     const size = Number(u.searchParams.get("size")), page = Number(u.searchParams.get("page"));
+    // 응답 없음: 둘째 쪽부터 쿠팡이 연결만 잡고 답하지 않는 상황
+    if (mode === "stall" && page >= 2 && start !== end) return new Promise<void>(() => {});
     const hit = all.filter((x) => x.createdAt.slice(0, 10) >= start && x.createdAt.slice(0, 10) <= end);
     return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { pageNumber: page, total: hit.length, content: hit.slice((page - 1) * size, page * size) }, error: null }) });
   });
@@ -81,6 +83,23 @@ mode = "nofetch"; calls.length = 0;
 const r3 = await syncPlatform("coupangeats").then((r) => ({ ok: true as const, r }), (e) => ({ ok: false as const, e: String(e) }));
 const logs = db().prepare("SELECT message FROM logs ORDER BY rowid DESC LIMIT 3").all() as { message: string }[];
 t("가게 화면이 리뷰를 안 부르면 이유를 기록", r3.ok && r3.r.found === 0 && logs.some((l) => l.message.includes("리뷰 화면이 리뷰를 불러오지 않았어요")), JSON.stringify(logs.map((l) => l.message)));
+
+// Codex 지적: 쿠팡이 답하지 않아도 시간 제한 안에 끝나고 잠금이 풀려야 해요
+db().prepare("DELETE FROM reviews WHERE platform='coupangeats'").run();
+mode = "stall"; calls.length = 0;
+process.env.COUPANG_REQUEST_TIMEOUT_MS = "3000";
+const t0 = Date.now();
+const r4 = await syncPlatform("coupangeats").then((r) => ({ ok: true as const, r }), (e) => ({ ok: false as const, e: String(e) }));
+const took = Date.now() - t0;
+const L = await import("../../src/lib/platforms/lock.ts");
+const lockFree = !!L.tryAcquire("after-stall", "coupangeats", "sync");
+L.releaseLock("after-stall");
+const log4 = (db().prepare("SELECT message FROM logs ORDER BY rowid DESC LIMIT 2").all() as { message: string }[]).map((l) => l.message);
+t("응답 없으면 시간 제한 안에 끝남", r4.ok && took < 60_000 && log4.some((m) => m.includes("쿠팡 응답이 없어서 멈췄어요")), `${took}ms ${JSON.stringify(log4)}`);
+t("멈춘 뒤에도 받은 쪽은 저장", r4.ok && r4.r.found === 5, r4.ok ? `found=${r4.r.found}` : r4.e);
+t("멈춘 뒤 잠금 해제", lockFree);
+t("응답 없음은 7일로 다시 하지 않음", calls.filter((c) => c.includes(`startDateTime=${C.kstDate(7)}`)).length === 0);
+delete process.env.COUPANG_REQUEST_TIMEOUT_MS;
 
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);
