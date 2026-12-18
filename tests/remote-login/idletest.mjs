@@ -66,9 +66,11 @@ while (Date.now() - tOpen < IDLE * 2.2 + 120000) {
 const openSec = closedAt ? (closedAt - tOpen) / 1000 : null;
 const expect = MODE === "extend" ? (touched - tOpen + IDLE) / 1000 : IDLE / 1000;
 const ok = closedAt !== null && openSec >= expect && openSec <= expect + Math.min(15, IDLE / 10000) + 5;
+const syncOk = new Set(syncBeforeClose).size <= 1;
 log(`${ok ? "PASS" : "FAIL"} 자동 요청만 있을 때 ${expect}초 뒤 닫힘 기대 → 실제 ${openSec}초`);
-log(`로그인 창 열린 동안 수집 시도 기록 변화 없음: ${new Set(syncBeforeClose).size <= 1 ? "PASS" : "FAIL"}`);
+log(`${syncOk ? "PASS" : "FAIL"} 로그인 창 열린 동안 수집 시도 기록 변화 없음`);
 try { process.kill(-web.pid, "SIGTERM"); } catch {}
 try { process.kill(-worker.pid, "SIGTERM"); } catch {}
 await sleep(2000);
-process.exit(0);
+// 판정 하나라도 실패면 종료 코드 1 (자동 시험이 놓치지 않게)
+process.exit(ok && syncOk ? 0 : 1);
