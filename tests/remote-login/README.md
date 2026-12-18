@@ -3,6 +3,19 @@
 `npm run build` 후 저장소 루트에서 실행해요. 결과는 `TEST_DIR`(기본 `/tmp/review-hub-test`)에 저장돼요.
 상위 프록시를 거쳐야 인터넷에 나가는 개발 환경에서는 `EGRESS_UPSTREAM=<상위 프록시 주소>` 를 같이 넣어요 (운영 서버에서는 넣지 않아요).
 
+## 한 번에 돌리기 (자동 시험)
+
+`bash tests/remote-login/ci.sh fast|browser|network|all` 로 아래 시험을 묶어서 돌려요. 종료 코드가 0이 아니거나 출력에 `FAIL` 줄이 있으면 실패로 쳐요. 시험마다 기록은 `$TEST_DIR/logs` 에 남아요.
+
+- `fast`: unit, locktest, rawcapture (브라우저 없음)
+- `browser`: navtest, failtest, cleanuptest, lifecycletest, ownertest, reviewguard, desktopidle (Chromium, Xvfb·xdotool)
+- `network`: functest, uitest, netfail, idletest (네이버 접속 필요)
+
+GitHub Actions(`.github/workflows/test.yml`)가 PR 과 `main`·`claude/**` 브랜치 push 때마다 같은 스크립트를 돌려요.
+- 순서: 타입 검사·린트·빌드·`fast` → `browser`, `network` 를 나란히 실행해요.
+- 실패하면 시험 기록을 7일 동안 보관해요.
+- 배포·병합·비밀값 사용은 하지 않아요.
+
 | 파일 | 내용 |
 | --- | --- |
 | `unit.mts` | 주소 허용 정책(정확한 주소만), 출구 프록시 IP 판정(내부망·IPv6·매핑 주소·DNS 섞임), 오류 문구 정리, 같은 프로세스 안 잠금, 브라우저 프로세스 찾기(리눅스 ps·윈도우 PowerShell 형식, 따옴표·공백·대소문자) — `npx tsx tests/remote-login/unit.mts` |

@@ -1,0 +1,80 @@
+# 리뷰허브 자동 시험: PR 과 작업 브랜치에 push 할 때마다 돌아요.
+# 운영 서버 배포나 main 병합은 하지 않아요. 비밀값(secrets)도 쓰지 않아요.
+name: 자동 시험
+
+on:
+  pull_request:
+  push:
+    branches: [main, "claude/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PLAYWRIGHT_BROWSERS_PATH: /opt/pw-browsers
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  check:
+    name: 빌드·타입·린트·기본 시험
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 타입 검사
+        run: npx tsc --noEmit -p .
+      - name: 린트
+        run: npx eslint src
+      - name: 빌드
+        run: npm run build
+      - name: 기본 시험 (브라우저 없음)
+        run: bash tests/remote-login/ci.sh fast
+
+  browser:
+    name: 브라우저 시험 (${{ matrix.stage }})
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # browser: 실제 Chromium 으로 잠금·정리·이동 검사 / network: 네이버 접속이 필요한 서버 통합 시험
+        stage: [browser, network]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Chromium 설치
+        run: |
+          sudo mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+          sudo chown "$USER" "$PLAYWRIGHT_BROWSERS_PATH"
+          npx playwright-core install --with-deps --no-shell chromium
+      - name: 가상 화면 도구 설치 (PC 창 유휴 시험)
+        if: matrix.stage == 'browser'
+        run: sudo apt-get install -y xvfb xdotool
+      - name: 빌드
+        run: npm run build
+      - name: 시험
+        run: bash tests/remote-login/ci.sh ${{ matrix.stage }}
+        env:
+          TEST_DIR: ${{ runner.temp }}/review-hub-test
+      - name: 시험 기록 보관
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-${{ matrix.stage }}
+          path: ${{ runner.temp }}/review-hub-test/logs
+          retention-days: 7
