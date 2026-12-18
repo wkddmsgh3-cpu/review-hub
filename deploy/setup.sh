@@ -22,7 +22,7 @@ fi
 
 timedatectl set-timezone Asia/Seoul || true
 apt-get update
-apt-get install -y curl git ca-certificates debian-keyring debian-archive-keyring apt-transport-https gnupg fonts-noto-cjk
+apt-get install -y curl git ca-certificates debian-keyring debian-archive-keyring apt-transport-https gnupg fonts-noto-cjk xvfb
 
 # Node.js 22
 if ! command -v node >/dev/null || [ "$(node -v | cut -c2-3)" -lt 22 ]; then

@@ -5,6 +5,7 @@ import { DATA_DIR } from "../db";
 import { getSettings } from "../settings";
 import { checkNavigation, isRequestAllowed } from "./guard";
 import { startEgress } from "./egress";
+import { browserMajorVersion, ensureDisplay, headfulPlatforms, mobileUserAgent } from "./display";
 import type { PlatformId } from "./registry";
 
 /**
@@ -62,7 +63,6 @@ function testFault(name: string) {
 }
 
 export async function launchContext(id: PlatformId, opts: LaunchOptions): Promise<BrowserContext> {
-  const headless = REMOTE ? true : opts.headless;
   // 이전 브라우저가 남아 있으면(정리 실패·서버 재시작 직후 등) 새로 띄우지 않아요
   if (!(await killLeftovers("precheck"))) throw new Error("이전 브라우저가 아직 남아 있어서 새로 열지 않았어요");
   if (testFault("launch-fail")) throw new Error("시험: 브라우저 실행 실패");
@@ -70,6 +70,15 @@ export async function launchContext(id: PlatformId, opts: LaunchOptions): Promis
   const s = getSettings();
   // 모든 연결은 출구 프록시를 지나요 (내부망 IP 차단, https만). 로컬 주소도 프록시를 거치게 해요
   const egress = await startEgress();
+  // 서버에서 자동 접속 차단이 강한 플랫폼(기본: 쿠팡이츠)은 가상 화면 위 일반 브라우저로 열어요.
+  // 가상 화면을 못 켜면 기존처럼 화면 없이 열어요
+  const special = REMOTE && headfulPlatforms().has(id);
+  const display = special ? await ensureDisplay() : null;
+  const headless = REMOTE ? !display : opts.headless;
+  // 같은 플랫폼은 주소창 정보(UA)도 실제 브라우저 버전에 맞춰요 (버전이 서로 다르면 자동 접속으로 의심받아요)
+  const major = special ? browserMajorVersion(process.env.BROWSER_PATH || chromium.executablePath()) : null;
+  const userAgent = major ? mobileUserAgent(major) : MOBILE.userAgent;
+  console.log(`[browser] ${id} 실행: ${headless ? "화면 없음" : `가상 화면 ${display}`}${major ? `, UA 버전 ${major}` : ""}`);
   const ctx = await chromium.launchPersistentContext(profileDir(id), {
     // .env.local 에 BROWSER_PATH 를 넣으면 그 브라우저를 사용 (Chrome/Edge 위치가 특이할 때)
     ...(process.env.BROWSER_PATH
@@ -85,9 +94,10 @@ export async function launchContext(id: PlatformId, opts: LaunchOptions): Promis
           deviceScaleFactor: DSF,
           isMobile: true,
           hasTouch: true,
-          userAgent: MOBILE.userAgent,
+          userAgent,
         }
       : { viewport: headless ? { width: 1100, height: 820 } : null }),
+    ...(display ? { env: { ...process.env, DISPLAY: display } } : {}),
     proxy: { server: `http://127.0.0.1:${egress.port}`, bypass: "<-loopback>" },
     locale: "ko-KR",
     timezoneId: "Asia/Seoul",
@@ -110,6 +120,7 @@ export async function launchContext(id: PlatformId, opts: LaunchOptions): Promis
             "--mute-audio",
             "--renderer-process-limit=2",
             "--js-flags=--max-old-space-size=256",
+            ...(display ? ["--window-position=0,0", "--window-size=412,915"] : []),
           ]
         : []),
     ],

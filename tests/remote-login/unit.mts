@@ -66,5 +66,13 @@ const wp = B.parseWinProcs(winJson);
 t("윈도우: PowerShell 목록 해석", wp.length === 4 && wp[0].args === "" && wp[1].pid === 101);
 t("윈도우: 따옴표·공백·대소문자 달라도 찾음", JSON.stringify(B.matchBrowserPids(wp, "C:\\Users\\Sajang Nim\\review-hub\\data", true)) === "[101,102]");
 t("윈도우: 프로세스 하나면 객체로 와도 해석", B.parseWinProcs('{"ProcessId":7,"CommandLine":"x"}').length === 1 && B.parseWinProcs("").length === 0);
+// 가상 화면(화면 있는 브라우저) 설정
+const D = await import("../../src/lib/platforms/display.ts");
+t("가상 화면 기본값은 쿠팡이츠만", JSON.stringify([...D.headfulPlatforms(undefined)]) === '["coupangeats"]');
+t("가상 화면 끄기(none)", D.headfulPlatforms("none").size === 0 && D.headfulPlatforms("").size === 0);
+t("가상 화면 여러 플랫폼", D.headfulPlatforms("CoupangEats, yogiyo").has("yogiyo") && D.headfulPlatforms("coupangeats yogiyo").size === 2);
+t("브라우저 버전 해석", D.parseBrowserMajor("Chromium 158.0.8127.88 ") === 158 && D.parseBrowserMajor("Google Chrome 131.0.6778.85") === 131 && D.parseBrowserMajor("oops") === null);
+t("UA 버전 일치", D.mobileUserAgent(158).includes("Chrome/158.0.0.0 Mobile") && D.mobileUserAgent(158).includes("Android 10; K"));
+t("버전 확인 실패 시 null", D.browserMajorVersion("/nonexistent/chrome") === null && D.browserMajorVersion(undefined) === null);
 console.log(`${pass}/${pass + fail} passed`);
 if (fail) process.exit(1);
