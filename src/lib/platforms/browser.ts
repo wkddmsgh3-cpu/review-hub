@@ -89,7 +89,13 @@ export async function launchContext(id: PlatformId, opts: LaunchOptions): Promis
         : []),
     ],
   });
-  await installNavigationGuard(ctx, id, (reason) => opts.onBlockedNavigation?.(reason));
+  try {
+    await installNavigationGuard(ctx, id, (reason) => opts.onBlockedNavigation?.(reason));
+  } catch (e) {
+    // 이동 검사를 걸지 못한 브라우저는 쓰지 않아요: 닫고(필요하면 강제 종료) 실패로 돌려요
+    await closeOrKill(ctx, id);
+    throw new Error(`이동 검사를 준비하지 못했어요: ${(e as Error)?.message ?? e}`);
+  }
   return ctx;
 }
 
@@ -103,11 +109,20 @@ function popupFirstRequest(req: Request) {
   }
 }
 
-/** 주소 정책을 브라우저에 걸어요: 새 요청은 route, 리다이렉트 중간 단계는 탭마다 CDP 로 보내기 전에 검사 */
-export async function installNavigationGuard(ctx: BrowserContext, id: PlatformId, blocked: (reason: string) => void) {
-  // 팝업 첫 이동은 검사(CDP)가 붙기 전이라 리다이렉트를 놓칠 수 있어요.
-  // 그래서 첫 요청은 빈 화면으로 대신 답하고, 팝업에 검사를 붙인 뒤 같은 주소로 다시 보내요.
+export type GuardFn = (id: PlatformId, page: Page, blocked: (reason: string) => void) => Promise<void>;
+
+/**
+ * 주소 정책을 브라우저에 걸어요: 새 요청은 route, 리다이렉트 중간 단계는 탭마다 CDP 로 보내기 전에 검사.
+ * 검사(CDP)가 준비됐다고 확인된 탭만 이동할 수 있어요.
+ *  - 첫 탭: 검사 준비에 실패하면 예외 → 브라우저를 쓰지 않음
+ *  - 팝업: 첫 이동은 일단 빈 화면으로 대신 답하고, 검사가 준비되면 같은 주소로 다시 보내요(GET).
+ *          POST 팝업은 본문을 다시 보낼 수 없어서(인증 값 재전송 금지) 보내기 전에 막고 이유를 알려요.
+ *          검사 준비에 실패한 팝업은 닫아요.
+ * guard 는 테스트에서 실패를 흉내 낼 때만 바꿔요.
+ */
+export async function installNavigationGuard(ctx: BrowserContext, id: PlatformId, blocked: (reason: string) => void, guard: GuardFn = guardRedirects) {
   const popupQueue: string[] = [];
+  const guarded = new WeakSet<Page>();
   // 1) 새 요청
   await ctx.route("**/*", (route) => {
     const req = route.request();
@@ -117,33 +132,58 @@ export async function installNavigationGuard(ctx: BrowserContext, id: PlatformId
     if (REMOTE && req.resourceType() === "media") return route.abort("blockedbyclient");
     if (req.isNavigationRequest()) {
       const popup = popupFirstRequest(req);
-      // 메인 화면(팝업 포함) 이동은 https + 이 플랫폼 허용 주소만
-      if (popup || !req.frame().parentFrame()) {
+      const main = popup || !req.frame().parentFrame();
+      if (main) {
         const c = checkNavigation(id, req.url());
         if (!c.ok) {
           blocked(c.reason);
           return route.abort("blockedbyclient");
         }
-        if (popup && req.method() === "GET") {
+        if (popup) {
+          if (req.method() !== "GET") {
+            blocked("새 창으로 로그인 정보를 보내는 이동(POST)은 안전하게 검사할 수 없어서 막았어요. 같은 창에서 로그인해주세요");
+            return route.abort("blockedbyclient");
+          }
           // 막으면(abort) 브라우저가 팝업을 바로 닫아버려서, 빈 화면을 잠깐 보여주고 검사를 붙인 뒤 진짜로 이동해요
           popupQueue.push(req.url());
           return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: "<!doctype html><title>잠시만요</title>" });
+        }
+        // 검사가 확인되지 않은 탭의 메인 이동은 보내지 않아요
+        let page: Page | null = null;
+        try {
+          page = req.frame().page();
+        } catch {
+          page = null;
+        }
+        if (!page || !guarded.has(page)) {
+          blocked("이동 검사가 준비되지 않은 창이라 이동을 막았어요. 다시 시도해주세요");
+          return route.abort("blockedbyclient");
         }
       }
     }
     return route.continue();
   });
+  const arm = async (p: Page) => {
+    await guard(id, p, blocked);
+    guarded.add(p);
+  };
   // 2) 리다이렉트 중간 단계: Playwright route 는 리다이렉트를 가로채지 못해서, 탭마다 CDP 로 보내기 전에 검사해요
   ctx.on("page", (p) => {
     void (async () => {
-      await guardRedirects(id, p, blocked).catch(() => {});
+      try {
+        await arm(p);
+      } catch {
+        blocked("새 창의 이동 검사를 준비하지 못해서 창을 닫았어요");
+        await p.close().catch(() => {});
+        return;
+      }
       for (let i = 0; i < 20 && !popupQueue.length; i++) await new Promise((r) => setTimeout(r, 50));
       const u = popupQueue.shift();
       if (u && !p.isClosed()) await p.goto(u, { waitUntil: "commit", timeout: 30_000 }).catch(() => {});
     })();
   });
-  // 이미 열린 탭(첫 탭)은 검사가 걸린 뒤에 이동하도록 기다려요
-  await Promise.all(ctx.pages().map((p) => guardRedirects(id, p, blocked).catch(() => {})));
+  // 이미 열린 탭(첫 탭): 검사가 걸린 뒤에만 이동할 수 있어요. 실패하면 예외
+  await Promise.all(ctx.pages().map(arm));
 }
 
 /**
@@ -181,25 +221,46 @@ async function guardRedirects(id: PlatformId, page: Page, blocked: (reason: stri
   await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] });
 }
 
-/** 브라우저가 닫기 요청에 답하지 않을 때(화면 멈춤 등) 이 플랫폼 프로필로 뜬 브라우저 프로세스를 강제 종료해요 */
-export async function closeOrKill(ctx: BrowserContext, id: PlatformId, ms = 10_000) {
+function profileProcs(id: PlatformId, execFileSync: typeof import("node:child_process").execFileSync) {
+  const marker = `--user-data-dir=${profileDir(id)}`;
+  const pids: number[] = [];
+  for (const line of execFileSync("ps", ["-eo", "pid=,args="]).toString().split("\n")) {
+    const m = line.trim().match(/^(\d+)\s+(.*)$/);
+    if (m && m[2].includes(marker)) pids.push(Number(m[1]));
+  }
+  return pids;
+}
+
+/**
+ * 브라우저 닫기. 닫기가 실패(거부)하거나 시간 안에 끝나지 않으면 이 플랫폼 프로필로 뜬 프로세스를 강제 종료하고,
+ * 프로세스가 실제로 사라졌는지 확인해요. 사라졌으면 true.
+ */
+export async function closeOrKill(ctx: BrowserContext, id: PlatformId, ms = 10_000): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   const closed = await Promise.race([
-    ctx.close().then(() => true, () => true),
+    ctx.close().then(
+      () => true,
+      () => false, // 닫기 거부는 성공이 아니에요
+    ),
     new Promise<boolean>((r) => (timer = setTimeout(() => r(false), ms))),
   ]);
   clearTimeout(timer);
-  if (closed) return;
   const { execFileSync } = await import("node:child_process");
-  const marker = `--user-data-dir=${profileDir(id)}`;
-  for (const line of execFileSync("ps", ["-eo", "pid=,args="]).toString().split("\n")) {
-    const m = line.trim().match(/^(\d+)\s+(.*)$/);
-    if (m && m[2].includes(marker) && !m[2].includes("--type=")) {
+  if (closed && profileProcs(id, execFileSync).length === 0) return true;
+  for (let i = 0; i < 25; i++) {
+    const pids = profileProcs(id, execFileSync);
+    if (!pids.length) return true;
+    for (const pid of pids) {
       try {
-        process.kill(Number(m[1]), "SIGKILL");
+        process.kill(pid, "SIGKILL");
       } catch {
         /* 이미 종료 */
       }
     }
+    await new Promise((r) => setTimeout(r, 200));
   }
+  return profileProcs(id, execFileSync).length === 0;
 }
+
+/** 테스트 전용: 실제 검사 함수를 감싸서 실패를 흉내 낼 때 써요 */
+export const guardRedirectsForTest: GuardFn = (id, page, blocked) => guardRedirects(id, page, blocked);

@@ -30,7 +30,7 @@ const PHASE_TEXT: Record<string, string> = {
   loaded: "페이지가 열렸어요",
   ready: "로그인 화면이 준비됐어요",
   noInput: "로그인 입력칸을 찾지 못했어요",
-  loggedIn: "로그인돼 있어요",
+  loggedIn: "로그인 쿠키 확인됨",
   unconfirmed: "로그인 여부를 확인하지 못했어요",
 };
 
@@ -63,6 +63,8 @@ export default function RemoteScreen({
   // 서버와 상관없이 이 화면이 직접 재는 시간 (상태 요청이 실패·무응답이어도 흘러가요)
   const [clientStart, setClientStart] = useState(() => Date.now());
   const [lastOk, setLastOk] = useState(() => Date.now());
+  // 마지막으로 화면 이미지가 도착한 시각 (서버 상태와 별개로 이미지 전송이 멈췄는지 봐요)
+  const [lastFrameAt, setLastFrameAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [clientError, setClientError] = useState<string | null>(null);
 
@@ -102,6 +104,7 @@ export default function RemoteScreen({
             inflight.current = false;
             setClientError(null);
             setClientStart(Date.now());
+            setLastFrameAt(null);
           }
           if (st.open) sessionNo.current = st.no;
           setStatus(st);
@@ -128,15 +131,19 @@ export default function RemoteScreen({
 
   const phase = status?.open ? status.phase : null;
   const settled = !!phase && SETTLED.includes(phase);
+  // 서버가 준비됐다고 해도 휴대폰에 화면 이미지가 한 장은 와야 '준비 완료'로 봐요
+  const ready = settled && loaded;
   const serverFailed = phase === "error" || phase === "blocked";
   const elapsed = now - clientStart;
   const silentMs = Math.max(0, now - lastOk);
   // 화면 쪽 시간 제한: 60초가 넘었는데 준비 신호가 없으면(서버 무응답 포함) 이유와 재시도를 보여줘요
   const clientTimeout =
-    !serverFailed && !settled && elapsed >= CLIENT_LIMIT_MS
+    !serverFailed && !ready && elapsed >= CLIENT_LIMIT_MS
       ? silentMs >= SLOW_MS
         ? `서버가 ${Math.round(silentMs / 1000)}초째 응답하지 않아요. 서버 상태나 인터넷 연결을 확인하고 다시 시도해주세요`
-        : "60초 안에 로그인 화면이 준비되지 않았어요. 다시 시도해주세요"
+        : settled
+          ? "서버에서는 로그인 화면이 열렸는데 휴대폰에 화면 이미지가 오지 않아요. 인터넷 연결을 확인하고 다시 시도해주세요"
+          : "60초 안에 로그인 화면이 준비되지 않았어요. 다시 시도해주세요"
       : null;
   const failMessage = clientError ?? (serverFailed ? (status as { message: string }).message || "로그인 창을 열지 못했어요" : clientTimeout);
   const failed = !!failMessage;
@@ -145,6 +152,14 @@ export default function RemoteScreen({
   useEffect(() => {
     if (pageExists && frame === 0) nextFrame(0);
   }, [pageExists, frame, nextFrame]);
+  // 다른 앱을 보다 돌아오면 화면 받기가 멈춰 있었던 것이라, 멈춘 시간을 다시 재요
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === "visible") setLastFrameAt((t) => (t === null ? null : Date.now()));
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
   // 실패하면 화면 요청 예약을 멈춰요
   useEffect(() => {
     if (failed && timer.current) clearTimeout(timer.current);
@@ -183,7 +198,10 @@ export default function RemoteScreen({
   }
 
   const sec = Math.round(elapsed / 1000);
-  const slow = !failed && !settled && (elapsed >= SLOW_MS || silentMs >= SLOW_MS);
+  const slow = !failed && !ready && (elapsed >= SLOW_MS || silentMs >= SLOW_MS);
+  // 첫 화면 이후 이미지가 멈춘 시간 (화면을 보고 있을 때만)
+  const frameStallMs = loaded && lastFrameAt ? Math.max(0, now - lastFrameAt) : 0;
+  const frameStalled = !failed && frameStallMs >= SLOW_MS;
   const idleLeft = status?.open ? status.idleLeftMs : null;
 
   return (
@@ -210,6 +228,16 @@ export default function RemoteScreen({
       )}
       {!failed && phase !== "noInput" && phase !== "unconfirmed" && status?.open && status.message && loaded && (
         <p className="text-xs text-ink-2">{status.message}</p>
+      )}
+      {frameStalled && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p>화면이 {Math.round(frameStallMs / 1000)}초째 새로 오지 않아요. 계속 다시 받아보는 중이에요. 인터넷 연결을 확인하거나 다시 시도해주세요.</p>
+          {onRestart && (
+            <button className="btn mt-2" onClick={onRestart}>
+              다시 시도
+            </button>
+          )}
+        </div>
       )}
       {!failed && slow && loaded && silentMs >= SLOW_MS && (
         <p className="text-xs text-amber-700">서버 응답이 {Math.round(silentMs / 1000)}초째 없어요. 60초가 지나면 다시 시도 버튼이 나와요.</p>
@@ -244,7 +272,10 @@ export default function RemoteScreen({
               {!failed && <p className="mt-1 text-xs">({sec}초 지남)</p>}
               {slow && (
                 <p className="mt-2 text-xs text-amber-700">
-                  평소보다 오래 걸리고 있어요. 60초가 지나면 실패 이유와 다시 시도 버튼이 나와요.
+                  {settled
+                    ? "서버에서는 준비됐는데 화면 이미지가 아직 오지 않아요."
+                    : "평소보다 오래 걸리고 있어요."}{" "}
+                  60초가 지나면 실패 이유와 다시 시도 버튼이 나와요.
                 </p>
               )}
             </div>
@@ -259,6 +290,7 @@ export default function RemoteScreen({
             if (!frame) return;
             inflight.current = false;
             setLoaded(true);
+            setLastFrameAt(Date.now());
             nextFrame(1000);
           }}
           onError={() => {

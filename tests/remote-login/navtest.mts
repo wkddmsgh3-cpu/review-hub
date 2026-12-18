@@ -22,13 +22,18 @@ const listen = (h: https.RequestListener) => new Promise<{ port: number; srv: ht
 // ── A. 주소 정책 (허용 주소 → 비허용 주소로 넘기는 경우들)
 const evilHits: string[] = [];
 const B = await listen((q, r) => { evilHits.push(q.url ?? ""); r.end("evil"); });
+const aHits: string[] = [];
 const A = await listen((q, r) => {
+  aHits.push(`${q.method} ${q.url}`);
+  const go307 = (l: string) => { r.writeHead(307, { Location: l }); r.end(); };
+  if (q.url === "/postpop") return go307("https://evil.example/stolen-by-post-popup");
+  if (q.url === "/login-post" && q.method === "POST") { r.writeHead(302, { Location: "https://new.smartplace.naver.com/after-login" }); return r.end(); }
   const go = (l: string) => { r.writeHead(302, { Location: l }); r.end(); };
   if (q.url === "/start") return go("https://new.smartplace.naver.com/hop2");
   if (q.url === "/hop2") return go("https://evil.example/stolen-by-redirect");
   if (q.url === "/popredir") return go("https://evil.example/stolen-by-popup-redirect");
   r.setHeader("content-type", "text/html");
-  if (q.url === "/pop") return r.end(`<a id=a target=_blank href="https://evil.example/stolen-by-popup">a</a><a id=b target=_blank href="https://nid.naver.com/popredir">b</a><a id=c target=_blank href="https://new.smartplace.naver.com/popup-ok">c</a>`);
+  if (q.url === "/pop") return r.end(`<a id=a target=_blank href="https://evil.example/stolen-by-popup">a</a><a id=b target=_blank href="https://nid.naver.com/popredir">b</a><a id=c target=_blank href="https://new.smartplace.naver.com/popup-ok">c</a><form id=pp method=post target=_blank action="https://nid.naver.com/postpop"><input name=id value=x></form><form id=lp method=post action="https://nid.naver.com/login-post"><input name=id value=x></form>`);
   if (q.url === "/js") return r.end(`<script>setTimeout(()=>location.href="https://evil.example/stolen-by-js",50)</script>`);
   if (q.url === "/meta") return r.end(`<meta http-equiv="refresh" content="0;url=https://evil.example/stolen-by-meta">`);
   r.end("<h1>ok</h1>");
@@ -68,7 +73,49 @@ t("팝업 리다이렉트 단계 차단", !evilHits.includes("/stolen-by-popup-r
 t("비허용 서버 접속 0회", evilHits.length === 0, JSON.stringify(evilHits));
 console.log("열린 탭:", popupUrls.join(" | "));
 t("차단 사유 기록", blocked.length >= 4, `${blocked.length}건`);
+// POST 팝업: 본문을 다시 보낼 수 없어 보내기 전에 막음
+const nBlocked = blocked.length;
+await page.goto("https://nid.naver.com/pop").catch(() => {});
+await page.evaluate(() => (document.getElementById("pp") as HTMLFormElement).submit());
+await sleep(2000);
+t("POST 팝업: 서버로 보내기 전에 막음", !aHits.includes("POST /postpop") && !evilHits.includes("/stolen-by-post-popup"), aHits.filter((h) => h.includes("postpop")).join(",") || "보낸 요청 없음");
+t("POST 팝업: 막은 이유 기록", blocked.slice(nBlocked).some((r) => r.includes("POST")), blocked.slice(nBlocked).join(" / "));
+// 같은 창 로그인(POST) → 허용 주소로 이동: 정상, 본문은 한 번만
+await page.goto("https://nid.naver.com/pop").catch(() => {});
+await Promise.all([page.waitForURL("**/after-login", { timeout: 10000 }).catch(() => {}), page.evaluate(() => (document.getElementById("lp") as HTMLFormElement).submit())]);
+t("같은 창 로그인 POST → 허용 주소 이동 정상", page.url() === "https://new.smartplace.naver.com/after-login", page.url());
+t("로그인 POST 는 한 번만 전송", aHits.filter((h) => h === "POST /login-post").length === 1, `${aHits.filter((h) => h === "POST /login-post").length}회`);
 await browser.close();
+
+// 검사 준비(CDP) 실패: 첫 탭이면 설치 자체가 실패, 팝업이면 창을 닫고 이동하지 않음
+{
+  const b3 = await chromium.launch({ executablePath: exe, args: [`--host-resolver-rules=${rules}`, "--no-proxy-server"] });
+  const c3 = await b3.newContext({ ignoreHTTPSErrors: true });
+  await c3.newPage();
+  const why: string[] = [];
+  const failAll = async () => { throw new Error("모의 실패"); };
+  const e1 = await installNavigationGuard(c3, "naver", (r) => why.push(r), failAll).then(() => "설치됨", (e: Error) => e.message);
+  t("첫 탭 검사 준비 실패 → 설치 실패로 알림", e1 !== "설치됨", e1);
+  const p3 = c3.pages()[0];
+  const before = evilHits.length + aHits.length;
+  const r3 = await p3.goto("https://nid.naver.com/ok-unguarded").then(() => "이동됨", (e: Error) => e.message.split("\n")[0]);
+  t("검사가 준비 안 된 탭의 이동은 보내기 전에 막음", r3.includes("ERR_BLOCKED_BY_CLIENT") && evilHits.length + aHits.length === before, r3);
+  await b3.close();
+  // 첫 탭은 성공, 팝업만 실패하게
+  const b4 = await chromium.launch({ executablePath: exe, args: [`--host-resolver-rules=${rules}`, "--no-proxy-server"] });
+  const c4 = await b4.newContext({ ignoreHTTPSErrors: true });
+  const p4 = await c4.newPage();
+  const why4: string[] = [];
+  const { guardRedirectsForTest } = await import("../../src/lib/platforms/browser.ts");
+  let n = 0;
+  await installNavigationGuard(c4, "naver", (r) => why4.push(r), async (id, pg, bl) => { if (n++ > 0) throw new Error("모의 실패"); await guardRedirectsForTest(id, pg, bl); });
+  await p4.goto("https://nid.naver.com/pop");
+  const hitsBefore = aHits.length;
+  await p4.click("#c");
+  await sleep(2000);
+  t("팝업 검사 준비 실패 → 팝업 닫고 이동 안 함", c4.pages().length === 1 && !aHits.slice(hitsBefore).some((h) => h.includes("popup-ok")), `열린 탭 ${c4.pages().length}, ${why4.join(" / ")}`);
+  await b4.close();
+}
 
 // ── B. 출구 프록시: 내부망 연결은 접속 전에 거절
 const innerHits: string[] = [];

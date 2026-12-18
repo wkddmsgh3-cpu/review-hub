@@ -33,6 +33,14 @@ type Session = {
   shot?: Promise<Buffer>;
   cdp?: { page: Page; s: CDPSession };
   slowShots: number;
+  /** 정리 시작됨: 이후로는 새 작업(브라우저 실행 등)을 시작하지 않아요 */
+  stopping: boolean;
+  /** 실행 흐름 전체(잠금 대기 → 브라우저 실행 → 첫 이동) */
+  run?: Promise<void>;
+  /** 브라우저 실행 작업. 정리할 때 이것이 끝나야 닫을 대상이 확정돼요 */
+  launching?: Promise<BrowserContext | undefined>;
+  /** 정리 작업(한 번만). 모든 종료 경로가 이것을 기다려요 */
+  teardown?: Promise<void>;
 };
 
 const g = globalThis as unknown as {
@@ -59,22 +67,43 @@ function setPhase(s: Session, phase: Phase, message = "") {
   s.phase = phase;
   s.message = message;
   if ((phase === "ready" || phase === "loggedIn") && !s.readyAt) s.readyAt = Date.now();
-  if (phase === "error" || phase === "blocked") void releaseResources(s);
+  // 실패하면 메시지는 남기고 자원 정리를 시작해요 (잠금은 정리가 끝난 뒤에 풀려요)
+  if (phase === "error" || phase === "blocked") void teardown(s);
 }
 
-/** 실패한 세션: 상태 메시지는 남기고 브라우저·잠금만 바로 정리해요 */
-async function releaseResources(s: Session) {
-  const ctx = s.ctx;
-  s.ctx = undefined;
-  s.pages = [];
-  const c = s.cdp;
-  s.cdp = undefined;
-  void c?.s.detach().catch(() => {});
-  try {
-    if (ctx) await closeOrKill(ctx, s.id);
-  } finally {
-    releaseLock(s.owner);
-  }
+/** 정리 뒤에도 실행 흐름이 끝나지 않을 때 기다리는 최대 시간 (브라우저는 이미 종료된 상태) */
+const RUN_SETTLE_MS = 30_000;
+
+/**
+ * 세션 정리. 닫기·실패·유휴·브라우저 종료 등 모든 경로가 이 한 작업을 기다려요.
+ *  1) 새 작업 시작 금지 (stopping)
+ *  2) 브라우저 실행이 진행 중이면 끝날 때까지 기다려서 닫을 대상을 확정
+ *  3) 브라우저를 닫고, 닫기가 실패·지연되면 프로세스를 강제 종료하고 사라졌는지 확인
+ *  4) 실행 흐름(run)이 끝나길 기다림
+ *  5) 그 다음에만 잠금 해제 → 이전 실행이 남아 있는 동안 워커나 다음 세션이 브라우저를 띄우지 못해요
+ */
+function teardown(s: Session): Promise<void> {
+  s.stopping = true;
+  s.teardown ??= (async () => {
+    const c = s.cdp;
+    s.cdp = undefined;
+    void c?.s.detach().catch(() => {}); // 멈춘 화면이면 끊기 요청에도 답하지 않아 기다리지 않아요
+    let ctx = s.ctx;
+    if (s.launching) ctx = (await s.launching.catch(() => undefined)) ?? ctx;
+    s.ctx = undefined;
+    s.pages = [];
+    try {
+      if (ctx) await closeOrKill(ctx, s.id);
+      if (s.run) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([s.run.catch(() => {}), new Promise((r) => (timer = setTimeout(r, RUN_SETTLE_MS)))]);
+        clearTimeout(timer);
+      }
+    } finally {
+      releaseLock(s.owner);
+    }
+  })();
+  return s.teardown;
 }
 
 export function targetPage(s: Session): Page | null {
@@ -97,12 +126,7 @@ export async function closeSession(id: PlatformId, onlyNo?: number, why?: string
   else closedWhy.delete(id);
   s.closing = true;
   sessions.delete(id);
-  void s.cdp?.s.detach().catch(() => {}); // 멈춘 화면이면 응답이 없을 수 있어 기다리지 않아요
-  try {
-    if (s.ctx) await closeOrKill(s.ctx, s.id);
-  } finally {
-    releaseLock(s.owner);
-  }
+  await teardown(s);
 }
 
 /** 로그인 창 열기. 이미 열려 있으면 그 세션을 그대로 써요 (연타해도 브라우저는 하나) */
@@ -128,10 +152,11 @@ export function startLogin(id: PlatformId): Session {
     lastActive: Date.now(),
     closing: false,
     slowShots: 0,
+    stopping: false,
   };
   sessions.set(id, s);
   ensureIdleTimer();
-  void run(s).catch((e) => setPhase(s, "error", `열기 실패: ${safeMessage(e)}`));
+  s.run = run(s).catch((e) => setPhase(s, "error", `열기 실패: ${safeMessage(e)}`));
   // 60초 제한: 페이지가 안 열렸으면 실패(정리), 열렸지만 입력칸을 못 찾았으면 noInput(창은 두고 이유+재시도 표시)
   setTimeout(() => {
     if (sessions.get(id) !== s || s.closing) return;
@@ -145,7 +170,7 @@ export function startLogin(id: PlatformId): Session {
 
 /** 닫혔거나 이미 실패한 세션 (기다리는 사이 상태가 바뀔 수 있어서 함수로 다시 읽어요) */
 function stopped(s: Session) {
-  return s.closing || s.phase === "error" || s.phase === "blocked";
+  return s.stopping || s.closing || s.phase === "error" || s.phase === "blocked";
 }
 
 async function run(s: Session) {
@@ -160,35 +185,35 @@ async function run(s: Session) {
     },
     () => stopped(s),
   );
-  if (stopped(s)) return releaseLock(s.owner);
+  // 잠금은 여기서 풀지 않아요. 정리 작업(teardown)이 실행 흐름이 끝난 뒤에 풀어요
+  if (stopped(s)) return;
   if (!lock) return setPhase(s, "error", "다른 작업이 브라우저를 쓰고 있어요. 잠시 후 다시 시도해주세요");
 
   setPhase(s, "launching");
   let blockedReason = "";
-  let ctx: BrowserContext;
+  // 확인과 시작을 같은 순간에: 정리가 시작됐으면 브라우저를 띄우지 않아요
+  if (stopped(s)) return;
+  s.launching = launchContext(s.id, {
+    headless: false,
+    onBlockedNavigation: (reason) => {
+      blockedReason = reason;
+      if (s.phase !== "error" && s.phase !== "blocked") s.message = `이동을 막았어요: ${reason}`;
+    },
+  });
+  let ctx: BrowserContext | undefined;
   try {
-    ctx = await launchContext(s.id, {
-      headless: false,
-      onBlockedNavigation: (reason) => {
-        blockedReason = reason;
-        if (s.phase !== "error" && s.phase !== "blocked") s.message = `이동을 막았어요: ${reason}`;
-      },
-    });
+    ctx = await s.launching;
   } catch (e) {
-    // 브라우저 실행 실패: 잠금을 바로 풀어요 (워커 수집이 이어서 돌 수 있게)
-    releaseLock(s.owner);
+    // 실행 실패: launchContext 가 띄운 것은 스스로 정리해요. 잠금은 teardown 이 풀어요
     return setPhase(s, "error", `브라우저를 켜지 못했어요: ${safeMessage(e)}`);
   }
-  // 켜는 사이 닫기·60초 초과가 났으면 바로 정리
-  if (stopped(s)) {
-    await closeOrKill(ctx, s.id);
-    releaseLock(s.owner);
-    return;
-  }
+  if (!ctx) return;
+  // 켜는 사이 닫기·60초 초과가 났으면 teardown 이 이 브라우저를 닫아요
+  if (stopped(s)) return;
   s.ctx = ctx;
   ctx.on("close", () => {
-    if (!s.closing && sessions.get(s.id) === s && s.ctx === ctx) setPhase(s, "error", "브라우저가 종료됐어요. 다시 열어주세요");
-    releaseLock(s.owner);
+    // 브라우저가 스스로 꺼짐(강제 종료 등): 실패로 표시하면 정리 작업이 잠금까지 풀어요
+    if (!s.stopping && sessions.get(s.id) === s) setPhase(s, "error", "브라우저가 종료됐어요. 다시 열어주세요");
   });
   ctx.on("page", (p) => {
     // 로그인 팝업은 대상 탭으로 쌓고, 닫히면 원래 탭으로 돌아가요
@@ -258,7 +283,8 @@ async function detectReady(s: Session, waitMs: number) {
       if (s.phase !== "ready") setPhase(s, "ready");
       return;
     }
-    if ((await hasLoginMarker(s)) === true) return setPhase(s, "loggedIn", "로그인돼 있어요");
+    if ((await hasLoginMarker(s)) === true)
+      return setPhase(s, "loggedIn", "로그인 쿠키가 확인됐어요. 실제로 리뷰를 가져올 수 있는지는 창을 닫고 '리뷰 가져오기'로 확인해주세요");
     if (Date.now() >= end) break;
     await new Promise((r) => setTimeout(r, 700));
   }

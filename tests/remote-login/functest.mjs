@@ -4,6 +4,7 @@ import { execSync } from "node:child_process";
 const port = process.argv[2];
 const base = `http://localhost:${port}`;
 const S = (process.env.TEST_DIR || "/tmp/review-hub-test");
+fs.mkdirSync(`${S}/frames`, { recursive: true });
 const DATA = `${S}/fdata`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];

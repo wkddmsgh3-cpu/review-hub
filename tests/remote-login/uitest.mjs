@@ -11,7 +11,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const t = (n, ok, d = "") => { ok ? pass++ : fail++; console.log(`${ok ? "PASS" : "FAIL"} ${n} ${d}`); };
 
-async function scenario(name, statusHandler, { expectSlow = true, expectFail = /./, failWithinMs = 66000, expectAmber = null } = {}) {
+async function scenario(name, statusHandler, { expectSlow = true, expectFail = /./, failWithinMs = 66000, expectAmber = null, screen = null, amberText = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 400, height: 860 } });
   const page = await ctx.newPage();
   await page.goto(`${base}/login`);
@@ -26,7 +26,7 @@ async function scenario(name, statusHandler, { expectSlow = true, expectFail = /
     for (const p of j.platforms) if (p.id === "naver") p.windowOpen = true;
     await route.fulfill({ json: j });
   });
-  await page.route("**/api/platforms/naver/screen**", (route) => route.fulfill({ status: 503, body: "" }));
+  await page.route("**/api/platforms/naver/screen**", (route) => (screen ? screen(route) : route.fulfill({ status: 503, body: "" })));
   // 브라우저 입장에서 진행 중인 상태 요청 수 (끊기·완료되면 빠져요)
   let inflight = 0, maxInflight = 0, calls = 0, aborted = 0;
   const isStatus = (r) => r.url().endsWith("/api/platforms/naver/status");
@@ -41,16 +41,16 @@ async function scenario(name, statusHandler, { expectSlow = true, expectFail = /
   let slowAt = null, failAt = null, amberAt = null, failText = "";
   while (Date.now() - t0 < failWithinMs + 4000) {
     const txt = await page.textContent("body");
-    if (slowAt === null && /오래 걸리고|응답이 \d+초째|응답하지 않아요/.test(txt)) slowAt = Date.now() - t0;
+    if (slowAt === null && /오래 걸리고|응답이 \d+초째|응답하지 않아요|아직 오지 않아요/.test(txt)) slowAt = Date.now() - t0;
     const red = page.locator(".border-red-300");
     if (failAt === null && (await red.count())) { failAt = Date.now() - t0; failText = (await red.first().locator("p").first().textContent()) || ""; }
     const amber = page.locator(".border-amber-300");
-    if (amberAt === null && (await amber.count())) amberAt = Date.now() - t0;
+    if (amberAt === null && (await amber.count()) && (!amberText || amberText.test((await amber.first().textContent()) || ""))) amberAt = Date.now() - t0;
     if (expectAmber ? amberAt !== null : failAt !== null) break;
     await sleep(500);
   }
   const retry = await page.getByRole("button", { name: "다시 시도" }).count();
-  if (expectAmber) t(`${name}: 이유 안내 + 다시 시도`, amberAt !== null && retry > 0, `${amberAt}ms`);
+  if (expectAmber) t(`${name}: 이유 안내 + 다시 시도`, amberAt !== null && retry > 0 && (typeof expectAmber !== "number" || (amberAt >= expectAmber && amberAt <= expectAmber + 5000)), `${amberAt}ms`);
   else {
     if (expectSlow) t(`${name}: 15초 무렵 지연 안내`, slowAt !== null && slowAt >= 13000 && slowAt <= 20000, `${slowAt}ms`);
     t(`${name}: ${Math.round(failWithinMs / 1000)}초 안에 이유 + 다시 시도`, failAt !== null && failAt <= failWithinMs && retry > 0 && expectFail.test(failText), `${failAt}ms "${failText}"`);
@@ -72,6 +72,18 @@ await scenario("앱 로그인 만료(401)", (route) => route.fulfill({ status: 4
 await scenario("입력칸 없는 화면(서버가 loaded 에 멈춤)", (route) => route.fulfill({ json: st("loaded", { message: "로그인 입력칸을 찾는 중이에요" }) }), { expectFail: /60초 안에/, failWithinMs: 61000 });
 await scenario("서버가 60초에 noInput 알림", (route) => route.fulfill({ json: st("noInput", { message: "60초 안에 로그인 입력칸을 찾지 못했어요" }) }), { expectAmber: true });
 await scenario("서버 실패(error)", (route) => route.fulfill({ json: st("error", { message: "서버가 nid.naver.com 에 접속하지 못했어요 (ERR_TUNNEL_CONNECTION_FAILED)" }) }), { expectSlow: false, expectFail: /접속하지 못했어요/, failWithinMs: 5000 });
+// 서버는 ready 인데 휴대폰에 화면 이미지가 한 장도 안 옴 → 시간 제한 유지
+await scenario("ready 인데 이미지 없음", (route) => route.fulfill({ json: st("ready") }), { expectFail: /화면 이미지가 오지 않아요/, failWithinMs: 61000 });
+// 첫 화면 몇 장 뒤 이미지 전송만 멈춤(상태는 정상) → 15초 뒤 안내 + 다시 시도
+const sharp = (await import("node:module")).createRequire(`${process.cwd()}/package.json`)("sharp");
+const jpg = await sharp({ create: { width: 412, height: 839, channels: 3, background: "#ffffff" } }).jpeg().toBuffer();
+let shots = 0;
+await scenario("첫 화면 뒤 이미지 멈춤", (route) => route.fulfill({ json: st("ready") }), {
+  screen: (route) => (shots++ < 3 ? route.fulfill({ status: 200, contentType: "image/jpeg", body: jpg }) : route.fulfill({ status: 503, body: "" })),
+  expectAmber: 17000,
+  amberText: /새로 오지 않아요/,
+  failWithinMs: 30000,
+});
 await browser.close();
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);
