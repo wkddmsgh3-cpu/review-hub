@@ -9,6 +9,7 @@ import { fetchCoupangReviews, isCoupangSearch } from "./coupang";
 import { extractReviews, type ExtractedReview } from "./extract";
 import { ALLOWED_HOSTS, checkNavigation, safeMessage } from "./guard";
 import { readLock, tryAcquire } from "./lock";
+import { extractNaverReviews } from "./naver";
 import { platform, type PlatformId } from "./registry";
 
 const CAPTURE_DIR = path.join(DATA_DIR, "captures");
@@ -51,7 +52,8 @@ export async function readReviews(id: PlatformId, res: Response): Promise<{ revi
     const buf = await res.body();
     if (buf.length > MAX_BODY) return null;
     const body = JSON.parse(buf.toString("utf8")) as unknown;
-    const reviews = extractReviews(body);
+    // 네이버는 전용 인식기만 써요: 자동 인식은 'AI 답글 추천' 목록을 리뷰로 착각했어요 (naver.ts)
+    const reviews = id === "naver" ? extractNaverReviews(body) : extractReviews(body);
     // 진단용 원본은 인식 성공과 상관없이 남겨요: 인식기가 모르는 형식일 때가 바로 원본이 필요한 때예요
     const raw = CAPTURE_RAW && /review/i.test(u.pathname) ? { url: `${u.origin}${u.pathname}`, body } : undefined;
     if (!reviews.length && !raw) return null;
@@ -90,6 +92,27 @@ function upsertReviews(id: PlatformId, list: ExtractedReview[]) {
   })();
   const after = (db().prepare("SELECT COUNT(*) c FROM reviews WHERE platform=?").get(id) as { c: number }).c;
   return after - before;
+}
+
+/**
+ * 예전 자동 인식이 'AI 답글 추천'을 리뷰로 저장한 줄을 지워요.
+ * 그 줄은 작성자·별점·작성일이 모두 비어 있어요. 네이버 진짜 리뷰는 작성자와 작성일이 항상 있어서 겹치지 않아요.
+ * 이번 수집에서 진짜 리뷰를 1개 이상 확인했을 때만, 이번에 받은 번호와 답글 등록이 끝난 줄은 빼고 지워요.
+ */
+export function removeNaverReplyCandidates(list: ExtractedReview[]) {
+  const keep = new Set(list.map((r) => `naver:${r.extId}`));
+  const rows = db()
+    .prepare(
+      "SELECT id FROM reviews WHERE platform = 'naver' AND demo = 0 AND author IS NULL AND rating IS NULL AND created_at IS NULL AND reply_status != 'posted'",
+    )
+    .all() as { id: string }[];
+  const del = db().prepare("DELETE FROM reviews WHERE id = ?");
+  let n = 0;
+  db().transaction(() => {
+    for (const r of rows) if (!keep.has(r.id)) n += del.run(r.id).changes;
+  })();
+  if (n) log("sync", "info", `네이버 스마트플레이스: 리뷰로 잘못 저장됐던 AI 추천 답글 ${n}개를 정리했어요`);
+  return n;
 }
 
 async function autoScroll(page: Page, rounds = 4) {
@@ -167,6 +190,7 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
     const list = [...seen.values()];
     if (CAPTURE_RAW && raws.length) saveRawCapture(id, raws);
     const added = upsertReviews(id, list);
+    if (id === "naver" && list.length) removeNaverReplyCandidates(list);
     if (list.length === 0) log("sync", "warn", `${info.name}: 리뷰를 자동 인식하지 못했어요${coupangNote}`);
     else log("sync", "info", `${info.name}: 리뷰 ${list.length}개 확인, 새 리뷰 ${added}개`);
     saveSettingsStatus(id, list.length ? "ok" : "empty");
