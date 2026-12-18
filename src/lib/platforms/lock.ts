@@ -129,6 +129,7 @@ export async function acquireWithWait(
   waitMs: number,
   onWait?: (busy: LockInfo | null) => void,
   cancelled?: () => boolean,
+  pollMs = 1000,
 ): Promise<LockInfo | null> {
   const end = Date.now() + waitMs;
   for (;;) {
@@ -137,6 +138,6 @@ export async function acquireWithWait(
     if (got) return got;
     if (Date.now() >= end) return null;
     onWait?.(readLock());
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, pollMs));
   }
 }

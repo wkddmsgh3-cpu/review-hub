@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Page, Response } from "playwright-core";
 import { DATA_DIR, db, log, nowIso } from "../db";
 import { getSettings } from "../settings";
-import { closeOrKill, killLeftovers, launchContext, waitGuarded } from "./browser";
+import { closeOrKill, killLeftovers, launchContext, testNumber, waitGuarded } from "./browser";
 import { finishBrowser, stuckMessage } from "./cleanup";
 import { extractReviews, type ExtractedReview } from "./extract";
 import { ALLOWED_HOSTS, checkNavigation, safeMessage } from "./guard";
@@ -142,6 +142,8 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
     });
     await page.goto(nav.url.toString(), { waitUntil: "domcontentloaded", timeout: 45000 });
     await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
+    const hold = testNumber("REVIEWHUB_TEST_SYNC_HOLD_MS"); // 시험 서버에서만: 수집 브라우저를 오래 열어 둠
+    if (hold) await page.waitForTimeout(hold);
     const now = new URL(page.url());
     if (/login|signin|auth/i.test(now.pathname + now.hostname)) {
       throw new Error(`${info.name}: 로그인이 풀렸어요. 연결 화면에서 다시 로그인해주세요`);

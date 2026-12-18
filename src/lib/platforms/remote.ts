@@ -2,7 +2,7 @@ import type { BrowserContext, CDPSession, Page } from "playwright-core";
 import { checkNavigation, displayUrl, safeMessage, storableUrl } from "./guard";
 import { closeOrKill, killLeftovers, launchContext, MOBILE, REMOTE, waitGuarded } from "./browser";
 import { cleanupStuck, finishBrowser, stuckMessage } from "./cleanup";
-import { acquireWithWait, readLock } from "./lock";
+import { acquireWithWait, holds, readLock, type LockInfo } from "./lock";
 import { platform, type PlatformId } from "./registry";
 
 /**
@@ -38,6 +38,8 @@ type Session = {
   stopping: boolean;
   /** 실행 흐름 전체(잠금 대기 → 브라우저 실행 → 첫 이동) */
   run?: Promise<void>;
+  /** 잠금 획득 시도. 정리는 이것이 끝나 소유 여부가 확정된 뒤에 시작해요 */
+  acquiring?: Promise<LockInfo | null>;
   /** 브라우저 실행 작업. 정리할 때 이것이 끝나야 닫을 대상이 확정돼요 */
   launching?: Promise<BrowserContext | undefined>;
   /** 정리 작업(한 번만). 모든 종료 경로가 이것을 기다려요 */
@@ -77,8 +79,10 @@ const RUN_SETTLE_MS = 30_000;
 
 /**
  * 세션 정리. 닫기·실패·유휴·브라우저 종료 등 모든 경로가 이 한 작업을 기다려요.
- *  1) 새 작업 시작 금지 (stopping)
- *  2) 브라우저 실행이 진행 중이면 끝날 때까지 기다려서 닫을 대상을 확정
+ *  1) 새 작업 시작 금지 (stopping) → 잠금 대기 중이면 다음 확인(0.25초 안)에서 획득 시도를 멈춰요
+ *  2) 획득 시도가 끝나 소유 여부가 확정될 때까지 기다려요. 잠금을 가진 적이 없으면(다른 작업을 기다리던 세션)
+ *     브라우저를 띄운 적도 없으니 아무 프로세스도 건드리지 않고 끝내요 — 워커의 수집 브라우저를 보호해요
+ *  2-1) 브라우저 실행이 진행 중이면 끝날 때까지 기다려서 닫을 대상을 확정
  *  3) 브라우저를 닫고, 닫기가 실패·지연되면 프로세스를 강제 종료하고 사라졌는지 확인
  *  4) 실행 흐름(run)이 끝나길 기다림
  *  5) 종료가 확인된 경우에만 잠금 해제 (finishBrowser). 확인 결과가 false 거나 확인 중 예외면
@@ -90,6 +94,13 @@ function teardown(s: Session): Promise<void> {
     const c = s.cdp;
     s.cdp = undefined;
     void c?.s.detach().catch(() => {}); // 멈춘 화면이면 끊기 요청에도 답하지 않아 기다리지 않아요
+    if (s.acquiring) await s.acquiring.catch(() => null);
+    if (!holds(s.owner)) {
+      // 잠금 미소유: 정리 권한이 없어요. 종료·확인 작업을 시작하지 않아요
+      s.ctx = undefined;
+      s.pages = [];
+      return;
+    }
     let ctx = s.ctx;
     if (s.launching) ctx = (await s.launching.catch(() => undefined)) ?? ctx;
     s.ctx = undefined;
@@ -176,7 +187,7 @@ function stopped(s: Session) {
 
 async function run(s: Session) {
   const info = platform(s.id)!;
-  const lock = await acquireWithWait(
+  s.acquiring = acquireWithWait(
     s.owner,
     s.id,
     "login",
@@ -187,7 +198,9 @@ async function run(s: Session) {
       setPhase(s, "queued", busy ? `리뷰 자동 수집(${platform(busy.platform)?.short ?? busy.platform})이 끝나길 기다리는 중이에요` : "");
     },
     () => stopped(s),
+    250,
   );
+  const lock = await s.acquiring;
   // 잠금은 여기서 풀지 않아요. 정리 작업(teardown)이 실행 흐름이 끝난 뒤에 풀어요
   if (stopped(s)) return;
   if (!lock) return setPhase(s, "error", "다른 작업이 브라우저를 쓰고 있어요. 잠시 후 다시 시도해주세요");

@@ -46,6 +46,12 @@ export type LaunchOptions = {
  *  - guard-fail: 이동 검사 설치 실패, launch-fail: 브라우저 실행 실패
  * 운영 서버에서는 환경변수가 없어서 항상 비어 있어요.
  */
+/** 시험 전용 숫자 설정 (REVIEWHUB_TEST_FAULTS=1 일 때만). 예: 수집 중 브라우저를 일부러 오래 열어 두기 */
+export function testNumber(name: string) {
+  if (process.env.REVIEWHUB_TEST_FAULTS !== "1") return 0;
+  return Number(process.env[name]) || 0;
+}
+
 function testFault(name: string) {
   if (process.env.REVIEWHUB_TEST_FAULTS !== "1") return false;
   try {
@@ -290,6 +296,8 @@ function browserProcs(execFileSync: typeof import("node:child_process").execFile
  * 확인 자체가 안 되면(ps 실패 등) 예외. 브라우저는 서버 전체에서 하나라서, 잠금을 쥔 쪽만 불러요.
  */
 export async function killLeftovers(stage: "precheck" | "finish" = "finish"): Promise<boolean> {
+  // 시험 서버에서만: 누가(프로세스) 전체 정리를 불렀는지 기록해요 (잠금 미소유 호출 0회 확인용)
+  if (process.env.REVIEWHUB_TEST_FAULTS === "1") fs.appendFileSync(path.join(DATA_DIR, "test-killcalls"), `${process.pid} ${stage}\n`);
   const { execFileSync } = await import("node:child_process");
   for (let i = 0; i < 25; i++) {
     const pids = browserProcs(execFileSync);

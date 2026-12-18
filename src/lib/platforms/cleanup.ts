@@ -54,8 +54,9 @@ function schedule(st: Stuck) {
  * 확인되면 잠금을 풀고 true. 확인이 안 되면 잠금을 쥔 채 재확인을 예약하고 false.
  */
 export async function finishBrowser(owner: string, platform: string, verify: () => Promise<boolean>): Promise<boolean> {
+  // 잠금을 가진 쪽만 브라우저를 정리해요. 소유자가 아니면 종료·확인을 아예 시작하지 않아요
+  if (!holds(owner)) return true;
   const r = await check(verify);
-  if (!holds(owner)) return r.ok;
   if (r.ok) {
     release(owner, "정상");
     return true;

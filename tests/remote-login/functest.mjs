@@ -35,7 +35,7 @@ cookie = (r0.headers.get("set-cookie") || "").split(";")[0];
 {
   const rs = await Promise.all(Array.from({ length: 6 }, () => post({ action: "login" })));
   const nos = new Set(rs.map((r) => r.json.no));
-  const w = await waitPhase(["ready", "loggedIn", "loaded", "blocked", "error"], 60000);
+  const w = await waitPhase(["ready", "loggedIn", "noInput", "blocked", "error"], 60000);
   await sleep(1500);
   check("로그인 6회 연타 → 세션 1개", nos.size === 1, `세션번호 ${[...nos]}`);
   check("로그인 6회 연타 → 브라우저 프로세스 1개", browserMains() === 1, `브라우저 메인 프로세스 ${browserMains()}개`);
