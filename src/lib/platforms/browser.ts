@@ -140,6 +140,9 @@ export async function launchContext(id: PlatformId, opts: LaunchOptions): Promis
   try {
     if (testFault("guard-fail")) throw new Error("시험: 이동 검사 설치 실패");
     await installNavigationGuard(ctx, id, (reason) => opts.onBlockedNavigation?.(reason));
+    // 시험 전용: 가짜 사이트 응답을 붙일 수 있게 해요 (REVIEWHUB_TEST_FAULTS=1 인 시험 프로세스에서만)
+    const testHook = (globalThis as { __reviewhubTestContext?: (c: BrowserContext, p: PlatformId) => Promise<void> }).__reviewhubTestContext;
+    if (process.env.REVIEWHUB_TEST_FAULTS === "1" && testHook) await testHook(ctx, id);
   } catch (e) {
     // 이동 검사를 걸지 못한 브라우저는 쓰지 않아요: 닫고(필요하면 강제 종료) 실패로 돌려요.
     // 종료 확인은 호출한 쪽(finishBrowser)이 다시 하고, 확인되기 전에는 잠금을 풀지 않아요
