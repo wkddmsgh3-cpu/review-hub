@@ -45,5 +45,42 @@ await check("coupangeats", true);
 await check("baemin", false);
 process.env.REMOTE_HEADFUL = "none";
 await check("coupangeats", false);
+
+// Codex 지적 1: 준비됐다고 알렸지만 실제 연결이 안 되는 화면은 쓰지 않아요
+const { spawn } = await import("node:child_process");
+const fx = new URL("./fixtures/", import.meta.url).pathname;
+D.stopDisplay();
+process.env.XVFB_PATH = `${fx}fake-xvfb-noconnect.sh`;
+t("연결 안 되는 가상 화면은 null", (await D.ensureDisplay()) === null);
+// 연결은 되지만 X 서버가 아니면 화면 있는 브라우저가 실패 → 화면 없이 다시 열어요
+process.env.XVFB_PATH = `${fx}fake-xvfb-notx.sh`;
+delete process.env.REMOTE_HEADFUL;
+{
+  const ctx = await B.launchContext("coupangeats", { headless: true });
+  try {
+    const main = chromeArgs().find((l) => l.includes("/browser/coupangeats")) ?? "";
+    t("가상 화면 실패 시 화면 없이 다시 열림", /--headless/.test(main) && !!ctx.pages().length);
+  } finally {
+    await B.closeOrKill(ctx, "coupangeats");
+  }
+}
+D.stopDisplay();
+delete process.env.XVFB_PATH;
+// Codex 지적 2: SIGTERM·SIGINT 로 끝나도 띄운 Xvfb 를 꺼요
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  const child = spawn(process.execPath, ["--import", "tsx", new URL("./headful-sig.mts", import.meta.url).pathname], { stdio: ["ignore", "pipe", "inherit"] });
+  const disp = await new Promise<string>((res) => { let b = ""; child.stdout!.on("data", (d) => { b += d; const m = b.match(/READY (\S+)/); if (m) res(m[1]); }); setTimeout(() => res(""), 15000); });
+  // 자식 프로세스가 띄운 Xvfb PID
+  const procs = () => execFileSync("ps", ["-eo", "pid=,ppid=,stat=,comm="]).toString().split("\n").map((l) => l.trim().split(/\s+/));
+  const xpid = procs().find((f) => f[3] === "Xvfb" && Number(f[1]) === child.pid)?.[0];
+  const exited = new Promise((r) => child.once("exit", (code, s) => r(s ?? code)));
+  child.kill(sig);
+  const how = await exited;
+  await new Promise((r) => setTimeout(r, 1000));
+  // 좀비(Z)는 이미 끝난 프로세스예요 (컨테이너에서는 거둬 줄 init 이 없을 수 있음)
+  const still = procs().some((f) => f[0] === xpid && !f[2].startsWith("Z"));
+  t(`${sig} 로 끝나도 Xvfb 정리`, disp.startsWith(":") && !!xpid && !still, `display=${disp} xvfb=${xpid} 종료=${String(how)} 남음=${still}`);
+}
+D.stopDisplay();
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

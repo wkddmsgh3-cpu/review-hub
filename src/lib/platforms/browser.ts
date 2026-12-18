@@ -73,58 +73,70 @@ export async function launchContext(id: PlatformId, opts: LaunchOptions): Promis
   // 서버에서 자동 접속 차단이 강한 플랫폼(기본: 쿠팡이츠)은 가상 화면 위 일반 브라우저로 열어요.
   // 가상 화면을 못 켜면 기존처럼 화면 없이 열어요
   const special = REMOTE && headfulPlatforms().has(id);
-  const display = special ? await ensureDisplay() : null;
-  const headless = REMOTE ? !display : opts.headless;
   // 같은 플랫폼은 주소창 정보(UA)도 실제 브라우저 버전에 맞춰요 (버전이 서로 다르면 자동 접속으로 의심받아요)
   const major = special ? browserMajorVersion(process.env.BROWSER_PATH || chromium.executablePath()) : null;
   const userAgent = major ? mobileUserAgent(major) : MOBILE.userAgent;
-  console.log(`[browser] ${id} 실행: ${headless ? "화면 없음" : `가상 화면 ${display}`}${major ? `, UA 버전 ${major}` : ""}`);
-  const ctx = await chromium.launchPersistentContext(profileDir(id), {
-    // .env.local 에 BROWSER_PATH 를 넣으면 그 브라우저를 사용 (Chrome/Edge 위치가 특이할 때)
-    ...(process.env.BROWSER_PATH
-      ? { executablePath: process.env.BROWSER_PATH }
-      : { channel: s.browserChannel || undefined }),
-    headless,
-    timeout: 45000,
-    // 서버(원격)에서는 안드로이드 폰처럼 열어서 사장님 사이트가 모바일 화면으로 보이게 해요
-    ...(REMOTE
-      ? {
-          viewport: MOBILE.viewport,
-          screen: MOBILE.screen,
-          deviceScaleFactor: DSF,
-          isMobile: true,
-          hasTouch: true,
-          userAgent,
-        }
-      : { viewport: headless ? { width: 1100, height: 820 } : null }),
-    ...(display ? { env: { ...process.env, DISPLAY: display } } : {}),
-    proxy: { server: `http://127.0.0.1:${egress.port}`, bypass: "<-loopback>" },
-    locale: "ko-KR",
-    timezoneId: "Asia/Seoul",
-    args: [
-      "--disable-blink-features=AutomationControlled",
-      // 프록시를 우회하는 길 막기: QUIC(UDP) 끄기, WebRTC 는 프록시로만
-      "--disable-quic",
-      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-      // 메모리가 적은 서버용 가벼운 실행 옵션
+  const launch = (display: string | null) => {
+    const headless = REMOTE ? !display : opts.headless;
+    console.log(`[browser] ${id} 실행: ${headless ? "화면 없음" : `가상 화면 ${display}`}${major ? `, UA 버전 ${major}` : ""}`);
+    return chromium.launchPersistentContext(profileDir(id), {
+      // .env.local 에 BROWSER_PATH 를 넣으면 그 브라우저를 사용 (Chrome/Edge 위치가 특이할 때)
+      ...(process.env.BROWSER_PATH
+        ? { executablePath: process.env.BROWSER_PATH }
+        : { channel: s.browserChannel || undefined }),
+      headless,
+      timeout: 45000,
+      // 서버(원격)에서는 안드로이드 폰처럼 열어서 사장님 사이트가 모바일 화면으로 보이게 해요
       ...(REMOTE
-        ? [
-            "--disable-dev-shm-usage",
-            "--disable-gpu",
-            "--disable-extensions",
-            "--disable-background-networking",
-            "--disable-component-update",
-            "--disable-default-apps",
-            "--disable-sync",
-            "--no-first-run",
-            "--mute-audio",
-            "--renderer-process-limit=2",
-            "--js-flags=--max-old-space-size=256",
-            ...(display ? ["--window-position=0,0", "--window-size=412,915"] : []),
-          ]
-        : []),
-    ],
-  });
+        ? {
+            viewport: MOBILE.viewport,
+            screen: MOBILE.screen,
+            deviceScaleFactor: DSF,
+            isMobile: true,
+            hasTouch: true,
+            userAgent,
+          }
+        : { viewport: headless ? { width: 1100, height: 820 } : null }),
+      ...(display ? { env: { ...process.env, DISPLAY: display } } : {}),
+      proxy: { server: `http://127.0.0.1:${egress.port}`, bypass: "<-loopback>" },
+      locale: "ko-KR",
+      timezoneId: "Asia/Seoul",
+      args: [
+        "--disable-blink-features=AutomationControlled",
+        // 프록시를 우회하는 길 막기: QUIC(UDP) 끄기, WebRTC 는 프록시로만
+        "--disable-quic",
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        // 메모리가 적은 서버용 가벼운 실행 옵션
+        ...(REMOTE
+          ? [
+              "--disable-dev-shm-usage",
+              "--disable-gpu",
+              "--disable-extensions",
+              "--disable-background-networking",
+              "--disable-component-update",
+              "--disable-default-apps",
+              "--disable-sync",
+              "--no-first-run",
+              "--mute-audio",
+              "--renderer-process-limit=2",
+              "--js-flags=--max-old-space-size=256",
+              ...(display ? ["--window-position=0,0", "--window-size=412,915"] : []),
+            ]
+          : []),
+      ],
+    });
+  };
+  const display = special ? await ensureDisplay() : null;
+  let ctx: BrowserContext;
+  try {
+    ctx = await launch(display);
+  } catch (e) {
+    if (!display) throw e;
+    // 화면 있는 브라우저가 실패하면 기존처럼 화면 없이 한 번 더 열어요
+    console.log(`[browser] ${id} 가상 화면 실행 실패, 화면 없이 다시 열어요: ${String((e as Error)?.message ?? e).split("\n")[0]}`);
+    if (!(await killLeftovers("precheck"))) throw new Error("이전 브라우저가 아직 남아 있어서 새로 열지 않았어요");
+    ctx = await launch(null);
+  }
   try {
     if (testFault("guard-fail")) throw new Error("시험: 이동 검사 설치 실패");
     await installNavigationGuard(ctx, id, (reason) => opts.onBlockedNavigation?.(reason));

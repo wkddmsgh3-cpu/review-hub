@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import net from "node:net";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 
 /**
@@ -46,14 +47,13 @@ export function mobileUserAgent(major: number) {
   return `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Mobile Safari/537.36`;
 }
 
-const DISPLAY_NUM = Math.max(1, Math.min(999, Number(process.env.REMOTE_XVFB_DISPLAY) || 99));
-const SOCKET = path.join("/tmp/.X11-unix", `X${DISPLAY_NUM}`);
-
 let xvfb: ChildProcess | null = null;
+let ownDisplay: string | null = null;
 let starting: Promise<string | null> | null = null;
 
 function findXvfb(): string | null {
-  for (const p of ["/usr/bin/Xvfb", "/usr/local/bin/Xvfb"]) if (fs.existsSync(p)) return p;
+  // XVFB_PATH: Xvfb 위치가 특이할 때(또는 시험용 가짜 Xvfb)
+  for (const p of [process.env.XVFB_PATH, "/usr/bin/Xvfb", "/usr/local/bin/Xvfb"]) if (p && fs.existsSync(p)) return p;
   return null;
 }
 
@@ -61,50 +61,65 @@ function alive(p: ChildProcess | null) {
   return !!p && p.exitCode === null && p.signalCode === null;
 }
 
-async function waitFor(check: () => boolean, ms: number) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (check()) return true;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  return check();
+/** 소켓 파일이 있는지가 아니라, 실제로 X 서버에 연결되는지 확인해요 (죽은 Xvfb 가 남긴 소켓은 연결 거부) */
+export function canConnect(display: string, ms = 2000): Promise<boolean> {
+  const num = display.replace(/^:/, "").split(".")[0];
+  if (!/^\d+$/.test(num)) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const sock = net.createConnection({ path: path.join("/tmp/.X11-unix", `X${num}`) });
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      sock.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), ms);
+    sock.once("connect", () => done(true));
+    sock.once("error", () => done(false));
+  });
 }
 
-/** 가상 화면을 켜고 DISPLAY 값(예 ":99")을 돌려줘요. 쓸 수 없으면 null */
+/**
+ * 이 프로세스가 직접 띄운 가상 화면만 써요 (다른 프로세스나 이전 실행이 남긴 화면은 쓰지 않아요).
+ * 번호는 Xvfb 가 비어 있는 것을 골라(-displayfd) 연결 준비가 끝났을 때 알려줘요.
+ * 쓸 수 없으면 null
+ */
 export async function ensureDisplay(): Promise<string | null> {
   if (process.platform !== "linux") return null;
-  const display = `:${DISPLAY_NUM}`;
-  if (alive(xvfb) && fs.existsSync(SOCKET)) return display;
+  if (ownDisplay && alive(xvfb) && (await canConnect(ownDisplay))) return ownDisplay;
   if (starting) return starting;
   starting = (async () => {
+    stopDisplay();
     const bin = findXvfb();
     if (!bin) return null;
-    // 이전 실행이 남긴 화면이 살아 있으면 그대로 써요 (서버 재시작 직후 등)
-    if (!alive(xvfb) && fs.existsSync(SOCKET) && fs.existsSync(`/tmp/.X${DISPLAY_NUM}-lock`)) {
-      try {
-        const pid = Number(fs.readFileSync(`/tmp/.X${DISPLAY_NUM}-lock`, "utf8").trim());
-        if (pid > 0) {
-          process.kill(pid, 0);
-          return display;
-        }
-      } catch {
-        // 주인 없는 잠금 파일: Xvfb 가 스스로 정리하거나 새로 띄울 때 덮어써요
-      }
-    }
-    const p = spawn(bin, [display, "-screen", "0", "1280x1024x24", "-nolisten", "tcp", "-ac"], {
-      stdio: "ignore",
-      detached: false,
+    const p = spawn(bin, ["-displayfd", "3", "-screen", "0", "1280x1024x24", "-nolisten", "tcp"], {
+      stdio: ["ignore", "ignore", "ignore", "pipe"],
     });
     p.on("error", () => {});
     xvfb = p;
-    const ok = await waitFor(() => fs.existsSync(SOCKET) || !alive(p), 5000);
-    if (!ok || !alive(p) || !fs.existsSync(SOCKET)) {
-      try {
-        p.kill("SIGKILL");
-      } catch {}
-      xvfb = null;
+    const display = await new Promise<string | null>((resolve) => {
+      let buf = "";
+      const timer = setTimeout(() => finish(null), 10_000);
+      function finish(v: string | null) {
+        clearTimeout(timer);
+        p.off("exit", onExit);
+        resolve(v);
+      }
+      const onExit = () => finish(null);
+      p.once("exit", onExit);
+      const fd3 = p.stdio[3] as NodeJS.ReadableStream | null;
+      fd3?.on("data", (d) => {
+        buf += d.toString();
+        const m = buf.match(/^(\d+)\s*\n/);
+        if (m) finish(`:${m[1]}`);
+      });
+      fd3?.on("error", () => finish(null));
+    });
+    if (!display || !alive(p) || !(await canConnect(display))) {
+      stopDisplay();
       return null;
     }
+    ownDisplay = display;
+    watchSignals();
     return display;
   })().finally(() => {
     starting = null;
@@ -112,12 +127,30 @@ export async function ensureDisplay(): Promise<string | null> {
   return starting;
 }
 
-/** 서버 종료 때 가상 화면도 같이 꺼요 */
-function stopDisplay() {
-  if (alive(xvfb)) {
+/** 이 프로세스가 띄운 가상 화면을 꺼요 */
+export function stopDisplay() {
+  const p = xvfb;
+  xvfb = null;
+  ownDisplay = null;
+  if (alive(p)) {
     try {
-      xvfb!.kill("SIGTERM");
+      p!.kill("SIGTERM");
     } catch {}
   }
 }
-process.once("exit", stopDisplay);
+
+// 정상 종료뿐 아니라 SIGTERM·SIGINT 로 끝날 때도 가상 화면을 꺼요.
+// 다른 처리기가 없으면 원래 동작(그 신호로 종료)을 그대로 이어요
+let watching = false;
+function watchSignals() {
+  if (watching) return;
+  watching = true;
+  process.once("exit", stopDisplay);
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+    const handler = () => {
+      stopDisplay();
+      if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
+    };
+    process.once(sig, handler);
+  }
+}
