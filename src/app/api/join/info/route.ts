@@ -9,6 +9,7 @@ export async function GET() {
   return NextResponse.json({
     storeName: s.storeName,
     address: s.naverAddress,
+    channelId: s.kakaoChannelId,
     privacyOwner: s.privacyOwner,
     privacyContact: s.privacyContact,
     privacyHosting: s.privacyHosting,

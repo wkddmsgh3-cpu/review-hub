@@ -336,6 +336,8 @@ export default function RegularsPage() {
                 저장
               </button>
               <a className="btn" href="/privacy" target="_blank">방침 보기</a>
+              <a className="btn" href="/join" target="_blank">가입 화면 (심사 캡처용)</a>
+              <a className="btn" href="/join/done?preview=1" target="_blank">가입 완료 화면 (심사 캡처용)</a>
             </div>
           </div>
 

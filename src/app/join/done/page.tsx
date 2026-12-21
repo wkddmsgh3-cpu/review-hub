@@ -36,6 +36,24 @@ export default function JoinDone() {
     const sp = new URLSearchParams(location.search);
     const token = sp.get("t") || localStorage.getItem("dangol_token") || "";
     const f = sp.get("new") ? "new" : sp.get("again") ? "again" : "";
+    if (sp.get("preview")) {
+      // 사장님용 미리보기 (카카오 심사에 첨부할 가입 완료 화면). 실제 회원 정보는 쓰지 않아요
+      fetch("/api/join/info")
+        .then((r) => r.json())
+        .then((d: { storeName: string; channelId: string; welcome: string[] }) => {
+          setFlag("new");
+          setMe({
+            storeName: d.storeName,
+            channelId: d.channelId,
+            nickname: "홍길동",
+            visitCount: 1,
+            channelFriend: false,
+            consent: true,
+            coupons: d.welcome.map((title, i) => ({ code: `PREVIEW${i}`, title, expires: "가입일로부터 30일", status: "ok" as const })),
+          });
+        });
+      return;
+    }
     if (!token) {
       void Promise.resolve().then(() => setError("QR을 다시 찍어주세요"));
       return;
@@ -69,9 +87,16 @@ export default function JoinDone() {
   return (
     <div className="mx-auto max-w-sm space-y-4 pt-6">
       <div className="text-center">
+        {flag === "new" && (
+          <ol className="mb-3 flex justify-center gap-1.5 text-xs" aria-label="가입 절차">
+            <li className="rounded-full border border-line px-2.5 py-1 text-ink-2">① 약관 동의</li>
+            <li className="rounded-full border border-line px-2.5 py-1 text-ink-2">② 카카오 로그인</li>
+            <li className="rounded-full bg-ink px-2.5 py-1 text-bg">③ 가입 완료</li>
+          </ol>
+        )}
         <p className="text-4xl" aria-hidden>{flag === "new" ? "🎉" : "😊"}</p>
         <h1 className="mt-2 text-xl font-bold">
-          {flag === "new" ? `${me.nickname}님, 단골 등록 완료!` : flag === "again" ? "오늘 방문은 이미 확인됐어요" : `${me.nickname}님, 반가워요!`}
+          {flag === "new" ? `${me.nickname}님, 단골 회원가입 완료!` : flag === "again" ? "오늘 방문은 이미 확인됐어요" : `${me.nickname}님, 반가워요!`}
         </h1>
         <p className="mt-1 text-sm text-ink-2">{store} 방문 {me.visitCount}번째</p>
       </div>
