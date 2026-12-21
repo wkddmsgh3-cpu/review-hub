@@ -9,11 +9,13 @@ export async function GET() {
   return NextResponse.json({
     storeName: s.storeName,
     address: s.naverAddress,
+    channelId: s.kakaoChannelId,
     privacyOwner: s.privacyOwner,
     privacyContact: s.privacyContact,
     privacyHosting: s.privacyHosting,
     ready: !!s.kakaoRestKey,
     welcome: rules().filter((r) => r.kind === "welcome" && r.enabled).map((r) => r.title),
     revisit: rules().filter((r) => r.kind === "revisit" && r.enabled).map((r) => ({ days: r.days, title: r.title })),
+    birthday: rules().filter((r) => r.kind === "birthday" && r.enabled).map((r) => ({ days: r.days, title: r.title })),
   });
 }

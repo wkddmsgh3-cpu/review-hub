@@ -112,7 +112,15 @@ export async function sendKakao(text: string) {
  * 동의항목 닉네임·전화번호·카카오톡 채널 추가 상태(plusfriends) 설정.
  * 대표 채널이 설정돼 있으면 동의 화면에 '채널 추가' 항목이 같이 나와요.
  */
-export const JOIN_SCOPES = "profile_nickname,phone_number,plusfriends";
+/** 카카오 콘솔에서 켠 동의항목만 요청해요. 켜지 않은 항목을 요청하면 로그인이 오류(KOE205)로 멈춰요 */
+export function joinScopes() {
+  const s = getSettings();
+  const list = ["profile_nickname"];
+  if (s.kakaoScopeChannel === "1") list.push("plusfriends");
+  if (s.kakaoScopePhone === "1") list.push("phone_number");
+  if (s.kakaoScopeBirthday === "1") list.push("birthday");
+  return list.join(",");
+}
 
 export function joinAuthorizeUrl(redirectUri: string, state: string) {
   const s = getSettings();
@@ -121,13 +129,20 @@ export function joinAuthorizeUrl(redirectUri: string, state: string) {
     client_id: s.kakaoRestKey,
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: JOIN_SCOPES,
+    scope: joinScopes(),
     state,
   });
   return `${AUTH}/oauth/authorize?${p}`;
 }
 
-export type JoinProfile = { kakaoId: string; nickname: string; phone: string | null; channelFriend: boolean | null };
+export type JoinProfile = {
+  kakaoId: string;
+  nickname: string;
+  phone: string | null;
+  channelFriend: boolean | null;
+  birthday: string | null; // MMDD
+  birthdayType: "SOLAR" | "LUNAR" | null;
+};
 
 /** "+82 10-1234-5678" → "01012345678" */
 function koreanPhone(v?: string) {
@@ -153,12 +168,12 @@ export async function joinProfileFromCode(code: string, redirectUri: string): Pr
   const mr = await fetch(`${API}/v2/user/me`, { headers: auth });
   const me = (await mr.json()) as {
     id?: number;
-    kakao_account?: { profile?: { nickname?: string }; phone_number?: string };
+    kakao_account?: { profile?: { nickname?: string }; phone_number?: string; birthday?: string; birthday_type?: string };
   };
   if (!mr.ok || !me.id) throw new Error(`카카오 사용자 정보를 받지 못했어요 (${mr.status})`);
 
   let channelFriend: boolean | null = null;
-  if (s.kakaoChannelId) {
+  if (s.kakaoChannelId && s.kakaoScopeChannel === "1") {
     const cr = await fetch(
       `${API}/v2/api/talk/channels?channel_ids=${encodeURIComponent(s.kakaoChannelId)}&channel_id_type=channel_public_id`,
       { headers: auth },
@@ -173,5 +188,7 @@ export async function joinProfileFromCode(code: string, redirectUri: string): Pr
     nickname: me.kakao_account?.profile?.nickname || "손님",
     phone: koreanPhone(me.kakao_account?.phone_number),
     channelFriend,
+    birthday: /^\d{4}$/.test(me.kakao_account?.birthday ?? "") ? me.kakao_account!.birthday! : null,
+    birthdayType: me.kakao_account?.birthday_type === "LUNAR" ? "LUNAR" : me.kakao_account?.birthday ? "SOLAR" : null,
   };
 }
