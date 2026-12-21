@@ -3,16 +3,16 @@ import { useCallback, useEffect, useState } from "react";
 import { api, timeAgo } from "@/lib/client";
 import { PageTitle, Toast } from "@/components/ui";
 
-type Rule = { id?: number; kind: "welcome" | "revisit"; days: number; title: string; message: string; valid_days: number; enabled: number };
+type Rule = { id?: number; kind: "welcome" | "revisit" | "birthday"; days: number; title: string; message: string; valid_days: number; enabled: number };
 type Data = {
   joinUrl: string;
   qrSvg: string;
   storeName: string;
   stats: Record<"members" | "consent" | "friends" | "todayVisits" | "visits30" | "revisitors" | "issued30" | "used30" | "sent30", number>;
-  customers: { id: number; nickname: string; phone: string; visits: number; lastVisit: string; firstVisit: string; friend: boolean; consent: boolean; openCoupons: number }[];
+  customers: { id: number; nickname: string; phone: string; visits: number; lastVisit: string; firstVisit: string; friend: boolean; consent: boolean; openCoupons: number; birthday: string }[];
   recent: { id: number; code: string; nickname: string; title: string; issued_at: string; expires_at: string; used_at: string | null; send_status: string; send_error: string | null; status: string }[];
   rules: Rule[];
-  upcoming: { days: number; title: string; due: number }[];
+  upcoming: { kind: string; days: number; title: string; due: number }[];
   sendWindow: boolean;
   setup: {
     kakaoRestKey: boolean;
@@ -23,6 +23,9 @@ type Data = {
     solapiPfId: string;
     solapiFrom: string;
     regularsAutoSend: string;
+    kakaoScopeChannel: string;
+    kakaoScopePhone: string;
+    kakaoScopeBirthday: string;
     privacyOwner: string;
     privacyContact: string;
     privacyHosting: string;
@@ -164,8 +167,8 @@ export default function RegularsPage() {
         {!setup.solapiReady && <p className="text-sm text-ink-2">아래 준비하기에서 솔라피를 연결하면 켤 수 있어요.</p>}
         <ul className="text-sm">
           {d.upcoming.map((u) => (
-            <li key={u.days} className="flex justify-between border-b border-line py-1.5 last:border-0">
-              <span>{u.days}일째 미방문 · {u.title}</span>
+            <li key={`${u.kind}-${u.days}`} className="flex justify-between border-b border-line py-1.5 last:border-0">
+              <span>{u.kind === "birthday" ? `생일 ${u.days ? `${u.days}일 전` : "당일"}` : `${u.days}일째 미방문`} · {u.title}</span>
               <span className="font-semibold tabular-nums">지금 보낼 대상 {u.due}명</span>
             </li>
           ))}
@@ -199,6 +202,12 @@ export default function RegularsPage() {
               </label>
               {r.kind === "welcome" ? (
                 <span className="font-semibold">첫 참여 즉시 (화면에 바로 지급)</span>
+              ) : r.kind === "birthday" ? (
+                <span className="flex items-center gap-1">
+                  🎂 생일
+                  <input type="number" min={0} max={30} className="input py-1" style={{ width: 72 }} value={r.days} onChange={(e) => setRule(i, { days: Number(e.target.value) })} />
+                  일 전에 카톡 발송 (0이면 당일)
+                </span>
               ) : (
                 <span className="flex items-center gap-1">
                   마지막 방문
@@ -212,7 +221,7 @@ export default function RegularsPage() {
               </span>
             </div>
             <input className="input" placeholder="쿠폰 이름 (예: 아메리카노 1잔 무료)" value={r.title} onChange={(e) => setRule(i, { title: e.target.value })} />
-            {r.kind === "revisit" && (
+            {r.kind !== "welcome" && (
               <textarea className="input min-h-20" placeholder="카톡 메시지" value={r.message} onChange={(e) => setRule(i, { message: e.target.value })} />
             )}
             <button className="text-xs text-red-600 underline" onClick={() => setRules(rules.filter((_, j) => j !== i))}>삭제</button>
@@ -220,6 +229,9 @@ export default function RegularsPage() {
         ))}
         <div className="flex flex-wrap gap-2">
           <button className="btn" onClick={() => setRules([...rules, { kind: "revisit", days: 21, title: "", message: "{이름}님, {가게}입니다!", valid_days: 14, enabled: 1 }])}>재방문 쿠폰 추가</button>
+          {!rules.some((r) => r.kind === "birthday") && (
+            <button className="btn" onClick={() => setRules([...rules, { kind: "birthday", days: 3, title: "", message: "{이름}님, 곧 생일이시죠? 🎂\n{가게}에서 생일 축하 쿠폰을 드려요!", valid_days: 14, enabled: 1 }])}>생일 쿠폰 추가</button>
+          )}
           {!rules.some((r) => r.kind === "welcome") && (
             <button className="btn" onClick={() => setRules([{ kind: "welcome", days: 0, title: "", message: "", valid_days: 30, enabled: 1 }, ...rules])}>첫 방문 쿠폰 추가</button>
           )}
@@ -247,6 +259,7 @@ export default function RegularsPage() {
                     {c.friend ? " · 채널친구" : ""}
                     {c.consent ? " · 수신동의" : ""}
                     {c.openCoupons ? ` · 쿠폰 ${c.openCoupons}장` : ""}
+                    {c.birthday ? ` · 생일 ${c.birthday}` : ""}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
@@ -292,10 +305,10 @@ export default function RegularsPage() {
                 <a className="text-accent underline" href="https://business.kakao.com" target="_blank" rel="noreferrer">카카오비즈니스</a>에서 가게 카카오톡 채널을 만들고 <b>비즈니스 채널</b>로 신청해요 (사업자등록증, 심사 3~5일)
               </li>
               <li>설정 메뉴의 카카오톡 알림에서 만든 카카오 개발자 앱을 그대로 써요. <b>[앱] → [일반] → [비즈니스 정보] → [사업자 정보 등록]</b>으로 <b>비즈 앱</b>으로 바꿔요 (채널과 같은 사업자 정보로)</li>
-              <li><b>[앱] → [추가 기능 신청]</b>에서 &apos;카카오톡 채널 연결&apos;과 &apos;개인정보 동의항목&apos;(전화번호)을 각각 신청해요 (심사 3~5일)</li>
+              <li><b>[앱] → [추가 기능 신청]</b>에서 &apos;카카오톡 채널 연결&apos;과 &apos;개인정보 동의항목&apos;(전화번호·생일, 둘 다 선택 동의)을 각각 신청해요 (심사 3~5일)</li>
               <li>채널 연결이 승인되면 <b>[카카오 로그인] → [동의항목] → [대표 채널]</b>에서 가게 채널을 지정해요 (그래야 동의 화면에 &apos;채널 추가&apos;가 같이 나와요)</li>
               <li>
-                <b>[카카오 로그인] → [동의항목]</b>에서 닉네임, <b>카카오톡 채널 추가 상태 및 내역</b>, <b>카카오계정(전화번호)</b>을 켜요 (전화번호는 심사 승인 뒤에 켤 수 있어요)
+                <b>[카카오 로그인] → [동의항목]</b>에서 닉네임, <b>카카오톡 채널 추가 상태 및 내역</b>, <b>카카오계정(전화번호)</b>, <b>생일</b>을 켜고 아래에도 체크해요 (전화번호·생일은 심사 승인 뒤에 켤 수 있어요)
               </li>
               <li>
                 <b>[앱] → [플랫폼 키] → [REST API 키]</b>의 <b>리다이렉트 URI</b>에 이 주소를 추가해요 (기존 주소는 그대로 두기)
@@ -303,6 +316,27 @@ export default function RegularsPage() {
               </li>
             </ol>
             {!setup.kakaoRestKey && <p className="text-amber-700">설정 메뉴에서 카카오 REST API 키를 먼저 저장해주세요.</p>}
+            <div className="space-y-1.5 rounded-xl bg-bg p-3">
+              <p className="font-semibold">카카오 동의항목에서 켠 것 (승인된 것만 체크)</p>
+              <p className="text-xs text-ink-2">체크한 항목만 손님 로그인 때 요청해요. 승인 전 항목을 체크하면 손님 가입이 오류로 멈춰요. 닉네임은 항상 요청해요.</p>
+              {(
+                [
+                  ["kakaoScopeChannel", "카카오톡 채널 추가 상태 및 내역 (채널 연결 승인 후)"],
+                  ["kakaoScopePhone", "카카오계정(전화번호) (심사 승인 후)"],
+                  ["kakaoScopeBirthday", "생일 (심사 승인 후)"],
+                ] as const
+              ).map(([k, label]) => (
+                <label key={k} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    className="h-5 w-5 shrink-0"
+                    checked={setup[k] === "1"}
+                    onChange={(e) => post({ action: "save-settings", patch: { [k]: e.target.checked ? "1" : "" } }, "저장했어요")}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
             <label className="block">
               채널 ID <span className="text-ink-2">(채널 주소 pf.kakao.com/ 뒤의 값, 예: _ZeUTxl)</span>
               <input className="input mt-1" placeholder="_ZeUTxl" {...sf("kakaoChannelId")} />

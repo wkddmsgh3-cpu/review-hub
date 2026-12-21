@@ -16,5 +16,6 @@ export async function GET() {
     ready: !!s.kakaoRestKey,
     welcome: rules().filter((r) => r.kind === "welcome" && r.enabled).map((r) => r.title),
     revisit: rules().filter((r) => r.kind === "revisit" && r.enabled).map((r) => ({ days: r.days, title: r.title })),
+    birthday: rules().filter((r) => r.kind === "birthday" && r.enabled).map((r) => ({ days: r.days, title: r.title })),
   });
 }

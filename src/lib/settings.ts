@@ -28,6 +28,9 @@ export type Settings = {
   solapiPfId: string; // 솔라피에 연동한 카카오 채널의 pfId
   solapiFrom: string; // 솔라피에 등록한 발신번호 (선택)
   regularsAutoSend: string; // "1" 이면 재방문 쿠폰 자동 발송
+  kakaoScopeChannel: string; // "1": 동의항목 '카카오톡 채널 추가 상태' 켬 (채널 연결 승인 후)
+  kakaoScopePhone: string; // "1": 동의항목 '카카오계정(전화번호)' 켬 (심사 승인 후)
+  kakaoScopeBirthday: string; // "1": 동의항목 '생일' 켬 (심사 승인 후)
   privacyOwner: string; // 개인정보 보호책임자 (개인정보처리방침에 표시)
   privacyContact: string; // 보호책임자 연락처 (전화 또는 이메일)
   privacyHosting: string; // 서버 업체 (예: 네이버클라우드) - 처리위탁에 표시
@@ -59,6 +62,9 @@ const DEFAULTS: Settings = {
   solapiPfId: "",
   solapiFrom: "",
   regularsAutoSend: "",
+  kakaoScopeChannel: "",
+  kakaoScopePhone: "",
+  kakaoScopeBirthday: "",
   privacyOwner: "",
   privacyContact: "",
   privacyHosting: "",

@@ -17,12 +17,14 @@ export type Customer = {
   first_visit: string | null;
   last_visit: string | null;
   last_visit_date: string | null;
+  birthday: string | null; // MMDD
+  birthday_type: string | null;
   created_at: string;
 };
 
 export type CouponRule = {
   id: number;
-  kind: "welcome" | "revisit";
+  kind: "welcome" | "revisit" | "birthday"; // birthday: 생일 N일 전 발송 (days = 며칠 전)
   days: number;
   title: string;
   message: string;
@@ -93,16 +95,17 @@ export function checkIn(p: JoinProfile, consent: boolean) {
     const isNew = !c;
     if (!c) {
       d.prepare(
-        `INSERT INTO customers (kakao_id, nickname, phone, channel_friend, marketing_consent, consent_at, token, created_at)
-         VALUES (?,?,?,?,?,?,?,?)`,
-      ).run(p.kakaoId, p.nickname, p.phone, p.channelFriend ? 1 : 0, consent ? 1 : 0, consent ? now : null, crypto.randomBytes(18).toString("base64url"), now);
+        `INSERT INTO customers (kakao_id, nickname, phone, channel_friend, marketing_consent, consent_at, token, birthday, birthday_type, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      ).run(p.kakaoId, p.nickname, p.phone, p.channelFriend ? 1 : 0, consent ? 1 : 0, consent ? now : null, crypto.randomBytes(18).toString("base64url"), p.birthday, p.birthdayType, now);
     } else {
       d.prepare(
         `UPDATE customers SET nickname = ?, phone = COALESCE(?, phone), channel_friend = COALESCE(?, channel_friend),
+           birthday = COALESCE(?, birthday), birthday_type = COALESCE(?, birthday_type),
            marketing_consent = CASE WHEN ? THEN 1 ELSE marketing_consent END,
            consent_at = CASE WHEN ? AND marketing_consent = 0 THEN ? ELSE consent_at END
          WHERE id = ?`,
-      ).run(p.nickname, p.phone, p.channelFriend == null ? null : p.channelFriend ? 1 : 0, consent ? 1 : 0, consent ? 1 : 0, now, c.id);
+      ).run(p.nickname, p.phone, p.channelFriend == null ? null : p.channelFriend ? 1 : 0, p.birthday, p.birthdayType, consent ? 1 : 0, consent ? 1 : 0, now, c.id);
     }
     c = d.prepare("SELECT * FROM customers WHERE kakao_id = ?").get(p.kakaoId) as Customer;
     const visit = d.prepare("INSERT OR IGNORE INTO visits (customer_id, date, at) VALUES (?,?,?)").run(c.id, today, now);
@@ -159,10 +162,45 @@ export function inSendWindow() {
   return h >= 9 && h < 20;
 }
 
+/** 이 해(또는 다음 해) 생일 날짜 YYYY-MM-DD. 2월 29일은 평년엔 2월 28일 */
+function birthdayIn(year: number, mmdd: string) {
+  let md = `${mmdd.slice(0, 2)}-${mmdd.slice(2)}`;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  if (md === "02-29" && !leap) md = "02-28";
+  return `${year}-${md}`;
+}
+
+/**
+ * 생일 쿠폰 대상: 생일 N일 전부터 생일 당일 사이에 아직 올해 생일 쿠폰을 못 받은 손님.
+ * (하루 이틀 발송을 놓쳐도 생일 전까지는 보내요.) 음력 생일은 날짜가 매년 달라서 건너뛰어요.
+ */
+export function birthdayDue(rule: CouponRule) {
+  const today = todayKst();
+  const year = Number(today.slice(0, 4));
+  const from = kstDatePlus(0);
+  const to = kstDatePlus(Math.max(0, rule.days));
+  const rows = db()
+    .prepare(
+      `SELECT * FROM customers WHERE marketing_consent = 1 AND phone IS NOT NULL AND phone != ''
+         AND birthday IS NOT NULL AND COALESCE(birthday_type, 'SOLAR') != 'LUNAR'`,
+    )
+    .all() as Customer[];
+  const have = db().prepare("SELECT 1 FROM coupons WHERE customer_id = ? AND rule_id = ? AND cycle = ?");
+  const out: { c: Customer; cycle: string }[] = [];
+  for (const c of rows) {
+    for (const y of [year, year + 1]) {
+      const day = birthdayIn(y, c.birthday!);
+      if (day >= from && day <= to && !have.get(c.id, rule.id, String(y))) out.push({ c, cycle: String(y) });
+    }
+  }
+  return out;
+}
+
 let running = false;
 
 /**
- * 재방문 쿠폰 자동 발송: 마지막 방문 후 N일이 지났는데 다시 오지 않은 손님에게 발송.
+ * 재방문·생일 쿠폰 자동 발송.
+ * 재방문: 마지막 방문 후 N일이 지났는데 다시 오지 않은 손님에게 발송.
  * 처음 켰을 때 오래된 손님에게 한꺼번에 가지 않도록, N일째부터 3일 안에 해당하는 손님만 보내요.
  */
 export async function runRevisitCoupons(opts: { manual?: boolean } = {}) {
@@ -177,23 +215,13 @@ export async function runRevisitCoupons(opts: { manual?: boolean } = {}) {
   running = true;
   try {
     const d = db();
-    const today = todayKst();
-    for (const rule of rules()) {
-      if (rule.kind !== "revisit" || !rule.enabled || rule.days < 1) continue;
-      const due = d
-        .prepare(
-          `SELECT c.* FROM customers c
-           WHERE c.marketing_consent = 1 AND c.phone IS NOT NULL AND c.phone != ''
-             AND c.last_visit_date <= ? AND c.last_visit_date >= ?
-             AND NOT EXISTS (SELECT 1 FROM coupons k WHERE k.customer_id = c.id AND k.rule_id = ? AND k.cycle = c.last_visit_date)`,
-        )
-        .all(kstDatePlus(-rule.days), kstDatePlus(-rule.days - 3), rule.id) as Customer[];
-      if (!due.length) continue;
+    const send = async (rule: CouponRule, due: { c: Customer; cycle: string }[], label: string) => {
       const batch: { c: Customer; coupon: Coupon }[] = [];
-      for (const c of due) {
-        const coupon = issue(c.id, rule, c.last_visit_date!, "pending");
+      for (const { c, cycle } of due) {
+        const coupon = issue(c.id, rule, cycle, "pending");
         if (coupon) batch.push({ c, coupon });
       }
+      if (!batch.length) return;
       result.issued += batch.length;
       let failed: Map<string, string>;
       try {
@@ -209,8 +237,8 @@ export async function runRevisitCoupons(opts: { manual?: boolean } = {}) {
         const msg = (e as Error).message;
         d.prepare(`UPDATE coupons SET send_status = 'failed', send_error = ? WHERE id IN (${batch.map(() => "?").join(",")})`).run(msg, ...batch.map((b) => b.coupon.id));
         result.failed += batch.length;
-        log("regulars", "error", `재방문 쿠폰 발송 실패: ${msg}`);
-        continue;
+        log("regulars", "error", `${label} 발송 실패: ${msg}`);
+        return;
       }
       const upd = d.prepare("UPDATE coupons SET send_status = ?, send_error = ?, sent_at = ? WHERE id = ?");
       for (const { c, coupon } of batch) {
@@ -219,7 +247,24 @@ export async function runRevisitCoupons(opts: { manual?: boolean } = {}) {
         if (err) result.failed++;
         else result.sent++;
       }
-      log("regulars", "info", `${rule.days}일 재방문 쿠폰: ${batch.length}명 중 ${batch.length - [...failed].length}명 접수 (${today})`);
+      log("regulars", "info", `${label}: ${batch.length}명 중 ${batch.length - failed.size}명 접수`);
+    };
+
+    for (const rule of rules()) {
+      if (!rule.enabled) continue;
+      if (rule.kind === "revisit" && rule.days >= 1) {
+        const due = d
+          .prepare(
+            `SELECT c.* FROM customers c
+             WHERE c.marketing_consent = 1 AND c.phone IS NOT NULL AND c.phone != ''
+               AND c.last_visit_date <= ? AND c.last_visit_date >= ?
+               AND NOT EXISTS (SELECT 1 FROM coupons k WHERE k.customer_id = c.id AND k.rule_id = ? AND k.cycle = c.last_visit_date)`,
+          )
+          .all(kstDatePlus(-rule.days), kstDatePlus(-rule.days - 3), rule.id) as Customer[];
+        await send(rule, due.map((c) => ({ c, cycle: c.last_visit_date! })), `${rule.days}일 재방문 쿠폰`);
+      } else if (rule.kind === "birthday") {
+        await send(rule, birthdayDue(rule), "생일 쿠폰");
+      }
     }
     return result;
   } finally {

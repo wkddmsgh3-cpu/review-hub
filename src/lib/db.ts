@@ -104,6 +104,9 @@ function open() {
     );
     CREATE INDEX IF NOT EXISTS idx_coupons_issued ON coupons(issued_at DESC);
   `);
+  const cols = (db.prepare("PRAGMA table_info(customers)").all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("birthday")) db.exec("ALTER TABLE customers ADD COLUMN birthday TEXT"); // MMDD (양력)
+  if (!cols.includes("birthday_type")) db.exec("ALTER TABLE customers ADD COLUMN birthday_type TEXT"); // SOLAR | LUNAR
   if (!(db.prepare("SELECT COUNT(*) c FROM coupon_rules").get() as { c: number }).c) {
     const add = db.prepare("INSERT INTO coupon_rules (kind, days, title, message, valid_days) VALUES (?,?,?,?,?)");
     add.run("welcome", 0, "첫 방문 감사 쿠폰 (음료 1잔 무료)", "", 30);

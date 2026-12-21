@@ -17,6 +17,10 @@ export async function GET(req: NextRequest) {
     const profile = await joinProfileFromCode(code, `${origin}/api/join/callback`);
     // 가입 화면에서 '(선택) 휴대폰 번호 수집' 에 동의하지 않았으면 카카오가 번호를 줘도 저장하지 않아요
     if (req.cookies.get("join_phone")?.value !== "1") profile.phone = null;
+    if (req.cookies.get("join_birthday")?.value !== "1") {
+      profile.birthday = null;
+      profile.birthdayType = null;
+    }
     const r = checkIn(profile, req.cookies.get("join_consent")?.value === "1");
     if (r.isNew) void notify(`🎉 새 단골 회원: ${r.customer.nickname}님${r.customer.marketing_consent ? " (혜택 메시지 동의)" : ""}`);
     const q = new URLSearchParams({ t: r.customer.token });
@@ -26,6 +30,7 @@ export async function GET(req: NextRequest) {
     res.cookies.delete({ name: "join_state", path: "/api/join" });
     res.cookies.delete({ name: "join_consent", path: "/api/join" });
     res.cookies.delete({ name: "join_phone", path: "/api/join" });
+    res.cookies.delete({ name: "join_birthday", path: "/api/join" });
     return res;
   } catch (e) {
     log("regulars", "error", `QR 체크인 실패: ${(e as Error).message}`);

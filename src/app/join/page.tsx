@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 
-type Info = { storeName: string; ready: boolean; welcome: string[]; revisit: { days: number; title: string }[] };
+type Info = { storeName: string; ready: boolean; welcome: string[]; revisit: { days: number; title: string }[]; birthday?: { days: number; title: string }[] };
 
 const KAKAO_ICON = "M12 3C6.5 3 2 6.6 2 11c0 2.8 1.9 5.3 4.7 6.7l-1 3.6c-.1.4.3.6.6.4l4.2-2.8c.5.1 1 .1 1.5.1 5.5 0 10-3.6 10-8S17.5 3 12 3z";
 
@@ -15,6 +15,7 @@ export default function JoinPage() {
   const [error, setError] = useState("");
   const [agree, setAgree] = useState(false);
   const [phone, setPhone] = useState(false);
+  const [birthday, setBirthday] = useState(false);
   const [consent, setConsent] = useState(false);
   const [member, setMember] = useState(false);
 
@@ -31,10 +32,11 @@ export default function JoinPage() {
 
   if (!info) return <p className="mt-20 text-center text-ink-2">불러오는 중…</p>;
   const store = info.storeName || "저희 가게";
-  const all = agree && phone && consent;
+  const all = agree && phone && birthday && consent;
   const setAll = (v: boolean) => {
     setAgree(v);
     setPhone(v);
+    setBirthday(v);
     setConsent(v);
   };
 
@@ -57,6 +59,9 @@ export default function JoinPage() {
         ))}
         {info.revisit.map((r) => (
           <p key={r.days} className="text-ink-2">🎟 마지막 방문 {r.days}일 뒤: {r.title} (카카오톡 수신 동의 시)</p>
+        ))}
+        {(info.birthday ?? []).map((r) => (
+          <p key={`b${r.days}`} className="text-ink-2">🎂 생일{r.days ? ` ${r.days}일 전` : " 당일"}: {r.title} (생일·카카오톡 수신 동의 시)</p>
         ))}
       </div>
 
@@ -82,8 +87,8 @@ export default function JoinPage() {
             </tr>
             <tr className="border-t border-line">
               <td className="whitespace-nowrap p-2 font-semibold">선택</td>
-              <td className="p-2">휴대폰 번호 (카카오계정 전화번호)</td>
-              <td className="p-2">재방문 쿠폰 카카오톡 발송</td>
+              <td className="p-2">휴대폰 번호 (카카오계정 전화번호), 생일 (월·일)</td>
+              <td className="p-2">휴대폰 번호: 재방문·생일 쿠폰 카카오톡 발송 / 생일: 생일 쿠폰 발송일 계산</td>
               <td className="p-2">아래 선택 항목에 동의하고, 카카오 동의 화면에서도 동의한 경우에만</td>
             </tr>
           </tbody>
@@ -110,7 +115,14 @@ export default function JoinPage() {
           <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={phone} onChange={(e) => setPhone(e.target.checked)} />
           <span>
             <b>(선택)</b> 휴대폰 번호 수집·이용 동의
-            <span className="block text-xs text-ink-2">재방문 쿠폰을 카카오톡으로 받는 데만 써요. 동의하지 않아도 가입과 첫 방문 쿠폰은 그대로 받아요.</span>
+            <span className="block text-xs text-ink-2">재방문·생일 쿠폰을 카카오톡으로 받는 데만 써요. 동의하지 않아도 가입과 첫 방문 쿠폰은 그대로 받아요.</span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2">
+          <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={birthday} onChange={(e) => setBirthday(e.target.checked)} />
+          <span>
+            <b>(선택)</b> 생일(월·일) 수집·이용 동의
+            <span className="block text-xs text-ink-2">생일 쿠폰을 보내는 날짜를 정하는 데만 써요. 태어난 해는 받지 않아요.</span>
           </span>
         </label>
         <label className="flex items-start gap-2">
@@ -123,7 +135,7 @@ export default function JoinPage() {
       </section>
 
       <a
-        href={agree && info.ready ? `/api/join/start?consent=${consent ? 1 : 0}&phone=${phone ? 1 : 0}` : undefined}
+        href={agree && info.ready ? `/api/join/start?consent=${consent ? 1 : 0}&phone=${phone ? 1 : 0}&birthday=${birthday ? 1 : 0}` : undefined}
         aria-disabled={!agree || !info.ready}
         className={`flex w-full items-center justify-center gap-2 rounded-xl py-4 text-base font-bold ${agree && info.ready ? "" : "pointer-events-none opacity-40"}`}
         style={{ background: "#FEE500", color: "#191919" }}

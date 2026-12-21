@@ -4,6 +4,7 @@ import { db, todayKst } from "@/lib/db";
 import { fail } from "@/lib/http";
 import { originOf } from "@/lib/origin";
 import {
+  birthdayDue,
   couponStatus,
   inSendWindow,
   kstDatePlus,
@@ -51,6 +52,7 @@ export async function GET(req: Request) {
     friend: !!c.channel_friend,
     consent: !!c.marketing_consent,
     openCoupons: c.open_coupons,
+    birthday: c.birthday ? `${Number(c.birthday.slice(0, 2))}/${Number(c.birthday.slice(2))}${c.birthday_type === "LUNAR" ? "(음력)" : ""}` : "",
   }));
 
   const recent = (
@@ -60,11 +62,12 @@ export async function GET(req: Request) {
   ).map((k) => ({ ...k, status: couponStatus(k) }));
 
   const upcoming = rules()
-    .filter((r) => r.kind === "revisit" && r.enabled)
+    .filter((r) => r.kind !== "welcome" && r.enabled)
     .map((r) => ({
+      kind: r.kind,
       days: r.days,
       title: r.title,
-      due: count(
+      due: r.kind === "birthday" ? birthdayDue(r).length : count(
         `SELECT COUNT(*) c FROM customers c WHERE c.marketing_consent = 1 AND c.phone IS NOT NULL
            AND c.last_visit_date <= ? AND c.last_visit_date >= ?
            AND NOT EXISTS (SELECT 1 FROM coupons k WHERE k.customer_id = c.id AND k.rule_id = ? AND k.cycle = c.last_visit_date)`,
@@ -103,6 +106,9 @@ export async function GET(req: Request) {
       solapiPfId: s.solapiPfId,
       solapiFrom: s.solapiFrom,
       regularsAutoSend: s.regularsAutoSend,
+      kakaoScopeChannel: s.kakaoScopeChannel,
+      kakaoScopePhone: s.kakaoScopePhone,
+      kakaoScopeBirthday: s.kakaoScopeBirthday,
       privacyOwner: s.privacyOwner,
       privacyContact: s.privacyContact,
       privacyHosting: s.privacyHosting,
@@ -113,7 +119,7 @@ export async function GET(req: Request) {
   });
 }
 
-const SETTING_KEYS = ["kakaoChannelId", "couponPin", "solapiApiKey", "solapiApiSecret", "solapiPfId", "solapiFrom", "regularsAutoSend", "privacyOwner", "privacyContact", "privacyHosting"];
+const SETTING_KEYS = ["kakaoChannelId", "couponPin", "solapiApiKey", "solapiApiSecret", "solapiPfId", "solapiFrom", "regularsAutoSend", "privacyOwner", "privacyContact", "privacyHosting", "kakaoScopeChannel", "kakaoScopePhone", "kakaoScopeBirthday"];
 
 export async function POST(req: Request) {
   const body = (await req.json()) as Record<string, unknown>;
@@ -143,8 +149,8 @@ export async function POST(req: Request) {
           for (const r of list) {
             const title = String(r.title ?? "").trim();
             if (!title) throw new Error("쿠폰 이름을 입력해주세요");
-            const kind = r.kind === "welcome" ? "welcome" : "revisit";
-            const days = Math.max(kind === "welcome" ? 0 : 1, Math.min(365, Number(r.days) || 0));
+            const kind = r.kind === "welcome" ? "welcome" : r.kind === "birthday" ? "birthday" : "revisit";
+            const days = kind === "birthday" ? Math.max(0, Math.min(30, Number(r.days) || 0)) : Math.max(kind === "welcome" ? 0 : 1, Math.min(365, Number(r.days) || 0));
             const valid = Math.max(1, Math.min(365, Number(r.valid_days) || 14));
             const msg = String(r.message ?? "").slice(0, 600);
             const en = r.enabled ? 1 : 0;
