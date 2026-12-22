@@ -22,7 +22,7 @@ export const PLATFORMS: PlatformInfo[] = [
   { id: "baemin", name: "배달의민족", short: "배민", color: "#2AC1BC", homeUrl: "https://self.baemin.com/", ownerUrl: "https://self.baemin.com/" },
   { id: "yogiyo", name: "요기요", short: "요기요", color: "#FA0050", homeUrl: "https://ceo.yogiyo.co.kr/", ownerUrl: "https://ceo.yogiyo.co.kr/" },
   { id: "coupangeats", name: "쿠팡이츠", short: "쿠팡", color: "#1A8CFF", homeUrl: "https://store.coupangeats.com/merchant/login", ownerUrl: "https://store.coupangeats.com/" },
-  { id: "ddangyo", name: "땡겨요", short: "땡겨요", color: "#FF6B00", homeUrl: "https://boss.ddangyo.com/", ownerUrl: "https://boss.ddangyo.com/" },
+  { id: "ddangyo", name: "땡겨요", short: "땡겨요", color: "#FF6B00", homeUrl: "https://boss2.shinhan.com/", ownerUrl: "https://boss2.shinhan.com/" },
   { id: "naver", name: "네이버 스마트플레이스", short: "네이버", color: "#03C75A", homeUrl: "https://nid.naver.com/nidlogin.login?mode=form&url=https%3A%2F%2Fnew.smartplace.naver.com%2F", ownerUrl: "https://new.smartplace.naver.com/", loginCookies: ["NID_AUT", "NID_SES"] },
 ];
 

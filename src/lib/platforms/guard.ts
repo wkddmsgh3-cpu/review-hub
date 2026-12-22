@@ -14,7 +14,8 @@ export const ALLOWED_HOSTS: Record<PlatformId, string[]> = {
   baemin: ["self.baemin.com"],
   yogiyo: ["ceo.yogiyo.co.kr"],
   coupangeats: ["store.coupangeats.com"],
-  ddangyo: ["boss.ddangyo.com"],
+  // 땡겨요: 입점 신청은 boss.ddangyo.com, 사장님라운지 로그인은 boss2.shinhan.com (2026-12-23 확인)
+  ddangyo: ["boss.ddangyo.com", "boss2.shinhan.com"],
 };
 
 /** 정확히 같은 주소만 허용 (하위 도메인 자동 허용 없음) */
