@@ -9,9 +9,10 @@ import type { PlatformId } from "./registry";
 export const ALLOWED_HOSTS: Record<PlatformId, string[]> = {
   // 2026-12-17 확인: 로그인 화면(nid) → 스마트플레이스(new) → 모바일 주소(new-m)로 이동
   naver: ["nid.naver.com", "new.smartplace.naver.com", "new-m.smartplace.naver.com"],
-  // 아래 4곳은 실계정 로그인 경로(인증 서버 주소)를 아직 확인하지 못해서 시작 주소만 허용해요.
+  // 배민: 셀프서비스(self)에서 배민비즈회원 통합 로그인(biz-member)으로 넘어가요 (2026-12-23 확인)
+  baemin: ["self.baemin.com", "biz-member.baemin.com"],
+  // 요기요·쿠팡이츠는 사장님 사이트 안에서 로그인 화면이 열려 시작 주소만 허용해요.
   // 로그인 중 다른 주소로 넘어가면 '허용되지 않은 주소'로 멈추니, 그 주소를 확인한 뒤 추가해요.
-  baemin: ["self.baemin.com"],
   yogiyo: ["ceo.yogiyo.co.kr"],
   coupangeats: ["store.coupangeats.com"],
   // 땡겨요: 입점 신청은 boss.ddangyo.com, 사장님라운지 로그인은 boss2.shinhan.com (2026-12-23 확인)
