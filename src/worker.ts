@@ -80,8 +80,9 @@ function schedule() {
   rankTask = cron.schedule(`${mm || 0} ${hh || 9} * * *`, () => void runRanks().catch((e) => log("rank", "error", String(e))), {
     timezone: "Asia/Seoul",
   });
-  const every = Math.max(10, parseInt(s.reviewSyncMinutes || "30", 10) || 30);
-  syncTask = cron.schedule(`*/${Math.min(every, 59)} * * * *`, () => void runSync().catch((e) => log("sync", "error", String(e))), {
+  const every = Math.max(10, parseInt(s.reviewSyncMinutes || "59", 10) || 59);
+  const syncCron = every >= 120 ? "7 */2 * * *" : every >= 60 ? "7 * * * *" : `*/${every} * * * *`;
+  syncTask = cron.schedule(syncCron, () => void runSync().catch((e) => log("sync", "error", String(e))), {
     timezone: "Asia/Seoul",
   });
   log("worker", "info", `일정 설정: 순위 체크 매일 ${s.rankCheckTime}, 리뷰 확인 ${every}분마다`);

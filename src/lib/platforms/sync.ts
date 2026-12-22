@@ -115,10 +115,10 @@ export function removeNaverReplyCandidates(list: ExtractedReview[]) {
   return n;
 }
 
-async function autoScroll(page: Page, rounds = 4) {
+async function autoScroll(page: Page, rounds = 3) {
   for (let i = 0; i < rounds; i++) {
     await page.mouse.wheel(0, 4000);
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(800);
   }
 }
 
@@ -155,6 +155,12 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
     // 첫 탭은 실행 때 이동 검사가 걸려 있어요. 새 탭을 열면 검사가 준비된 뒤에만 이동해요
     const page = ctx.pages()[0] ?? (await ctx.newPage());
     if (!(await waitGuarded(page))) throw new Error(`${info.name}: 이동 검사를 준비하지 못했어요. 다시 시도해주세요`);
+    // 수집에는 필요 없는 이미지·폰트·동영상을 받지 않아 메모리와 시간을 아껴요 (나머지는 기존 이동 검사로 넘김)
+    await page.route("**/*", (route) => {
+      const t = route.request().resourceType();
+      if (t === "image" || t === "font" || t === "media") return route.abort("blockedbyclient");
+      return route.fallback();
+    });
     page.on("response", (res) => {
       pending.push(
         readReviews(id, res)
@@ -170,7 +176,7 @@ export async function syncPlatform(id: PlatformId): Promise<SyncResult> {
     const coupangFirst =
       id === "coupangeats" ? page.waitForRequest((r) => isCoupangSearch(r.url()), { timeout: 40_000 }).catch(() => null) : null;
     await page.goto(nav.url.toString(), { waitUntil: "domcontentloaded", timeout: 45000 });
-    await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
+    await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
     const hold = testNumber("REVIEWHUB_TEST_SYNC_HOLD_MS"); // 시험 서버에서만: 수집 브라우저를 오래 열어 둠
     if (hold) await page.waitForTimeout(hold);
     const now = new URL(page.url());

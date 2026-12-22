@@ -11,6 +11,11 @@ export default function ReviewsPage() {
   const [status, setStatus] = useState("unanswered");
   const [low, setLow] = useState(false);
   const [q, setQ] = useState("");
+  const [qInput, setQInput] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setQ(qInput.trim()), 300);
+    return () => clearTimeout(t);
+  }, [qInput]);
   const [data, setData] = useState<Resp | null>(null);
   const [templates, setTemplates] = useState<string[]>([]);
   const [reviewUrls, setReviewUrls] = useState<Record<string, string>>({});
@@ -59,7 +64,7 @@ export default function ReviewsPage() {
           <button key={v} className="chip" data-on={status === v} onClick={() => setStatus(v)}>{l}</button>
         ))}
         <button className="chip" data-on={low} onClick={() => setLow(!low)}>별점 3점 이하</button>
-        <input className="input !w-40 !py-1.5 text-sm" placeholder="검색 (내용·메뉴)" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="input !w-40 !py-1.5 text-sm" placeholder="검색 (내용·메뉴)" value={qInput} onChange={(e) => setQInput(e.target.value)} />
       </div>
 
       {!data ? (

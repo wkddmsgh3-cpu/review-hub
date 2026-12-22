@@ -22,7 +22,7 @@ export async function GET(req: Request) {
     args.push(`%${q}%`, `%${q}%`, `%${q}%`);
   }
   const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
-  const limit = Math.min(Number(sp.get("limit") || 100), 500);
+  const limit = Math.min(Math.max(Number(sp.get("limit") || 50) || 50, 1), 200);
   const rows = db()
     .prepare(`SELECT * FROM reviews ${w} ORDER BY COALESCE(created_at, fetched_at) DESC LIMIT ?`)
     .all(...args, limit);
