@@ -96,14 +96,14 @@ function upsertReviews(id: PlatformId, list: ExtractedReview[]) {
 
 /**
  * 예전 자동 인식이 'AI 답글 추천'을 리뷰로 저장한 줄을 지워요.
- * 그 줄은 작성자·별점·작성일이 모두 비어 있어요. 네이버 진짜 리뷰는 작성자와 작성일이 항상 있어서 겹치지 않아요.
+ * 그 줄은 작성자와 작성일이 비어 있어요. 네이버 진짜 리뷰는 작성자와 작성일이 항상 있어서 겹치지 않아요.
  * 이번 수집에서 진짜 리뷰를 1개 이상 확인했을 때만, 이번에 받은 번호와 답글 등록이 끝난 줄은 빼고 지워요.
  */
 export function removeNaverReplyCandidates(list: ExtractedReview[]) {
   const keep = new Set(list.map((r) => `naver:${r.extId}`));
   const rows = db()
     .prepare(
-      "SELECT id FROM reviews WHERE platform = 'naver' AND demo = 0 AND author IS NULL AND rating IS NULL AND created_at IS NULL AND reply_status != 'posted'",
+      "SELECT id FROM reviews WHERE platform = 'naver' AND demo = 0 AND author IS NULL AND created_at IS NULL AND reply_status != 'posted'",
     )
     .all() as { id: string }[];
   const del = db().prepare("DELETE FROM reviews WHERE id = ?");
