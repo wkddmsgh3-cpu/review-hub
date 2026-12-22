@@ -110,7 +110,7 @@ export default function SettingsPage() {
           <label className="text-sm">
             리뷰 확인 간격 (분)
             <select className="input mt-1" {...field("reviewSyncMinutes")}>
-              {["10", "20", "30", "59"].map((m) => <option key={m} value={m}>{m === "59" ? "1시간" : `${m}분`}</option>)}
+              {["10", "20", "30", "59", "120"].map((m) => <option key={m} value={m}>{m === "59" ? "1시간 (권장)" : m === "120" ? "2시간" : `${m}분`}</option>)}
             </select>
           </label>
         </div>

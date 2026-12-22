@@ -8,7 +8,7 @@ export type Settings = {
   naverAddress: string;
   naverListType: string; // restaurant | cafe | place ...
   rankCheckTime: string; // "09:00"
-  reviewSyncMinutes: string; // "30"
+  reviewSyncMinutes: string; // "59" (기본 1시간, 메모리 적은 서버 부담 감소)
   telegramBotToken: string;
   kakaoRestKey: string;
   kakaoClientSecret: string;
@@ -42,7 +42,7 @@ const DEFAULTS: Settings = {
   naverAddress: "",
   naverListType: "restaurant",
   rankCheckTime: "09:00",
-  reviewSyncMinutes: "30",
+  reviewSyncMinutes: "59",
   telegramBotToken: "",
   kakaoRestKey: "",
   kakaoClientSecret: "",

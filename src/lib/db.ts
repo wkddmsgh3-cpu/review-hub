@@ -11,6 +11,9 @@ function open() {
   const db = new Database(path.join(DATA_DIR, "app.db"));
   db.pragma("journal_mode = WAL");
   db.pragma("busy_timeout = 5000");
+  db.pragma("synchronous = NORMAL");
+  db.pragma("cache_size = -8000");
+  db.pragma("temp_store = MEMORY");
   db.exec(`
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE IF NOT EXISTS reviews (
@@ -31,6 +34,9 @@ function open() {
       fetched_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_reviews_created ON reviews(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_reviews_platform_status ON reviews(platform, reply_status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_reviews_status_fetched ON reviews(reply_status, fetched_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_reviews_demo ON reviews(demo);
     CREATE TABLE IF NOT EXISTS keywords (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       keyword TEXT NOT NULL UNIQUE,
@@ -128,8 +134,10 @@ export function todayKst(d = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul" }).format(d);
 }
 
+let logCount = 0;
 export function log(kind: string, level: "info" | "warn" | "error", message: string) {
   db().prepare("INSERT INTO logs (at, kind, level, message) VALUES (?,?,?,?)").run(nowIso(), kind, level, message);
-  db().prepare("DELETE FROM logs WHERE id < (SELECT MAX(id) - 500 FROM logs)").run();
+  // 오래된 로그 정리는 매번 하지 않고 100건마다 한 번만 해요
+  if (++logCount % 100 === 0) db().prepare("DELETE FROM logs WHERE id < (SELECT MAX(id) - 500 FROM logs)").run();
   console[level === "error" ? "error" : "log"](`[${kind}] ${message}`);
 }
