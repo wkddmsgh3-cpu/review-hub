@@ -46,6 +46,8 @@ t("localhost 이름 거절", !(await E.decide("localhost", 443, fake)).ok);
 // 허용 주소: 정확히 같은 주소만
 t("naver 확인된 주소 허용", g.checkNavigation("naver", "https://new-m.smartplace.naver.com/").ok);
 t("naver 하위 도메인 자동 허용 안 함", !g.checkNavigation("naver", "https://evil.naver.com/").ok);
+t("ddangyo 로그인 주소 허용", g.checkNavigation("ddangyo", "https://boss2.shinhan.com/").ok);
+t("ddangyo 입점 주소 허용", g.checkNavigation("ddangyo", "https://boss.ddangyo.com/join").ok);
 t("baemin 확인 안 된 주소 차단", !g.checkNavigation("baemin", "https://biz-member.baemin.com/").ok);
 // 브라우저 프로세스 찾기: 리눅스(ps) / 윈도우(PowerShell) 양쪽 형식
 const B = await import("../../src/lib/platforms/browser.ts");
