@@ -48,7 +48,10 @@ t("naver 확인된 주소 허용", g.checkNavigation("naver", "https://new-m.sma
 t("naver 하위 도메인 자동 허용 안 함", !g.checkNavigation("naver", "https://evil.naver.com/").ok);
 t("ddangyo 로그인 주소 허용", g.checkNavigation("ddangyo", "https://boss2.shinhan.com/").ok);
 t("ddangyo 입점 주소 허용", g.checkNavigation("ddangyo", "https://boss.ddangyo.com/join").ok);
-t("baemin 확인 안 된 주소 차단", !g.checkNavigation("baemin", "https://biz-member.baemin.com/").ok);
+t("baemin 로그인 주소 허용", g.checkNavigation("baemin", "https://biz-member.baemin.com/login").ok);
+t("baemin 셀프서비스 주소 허용", g.checkNavigation("baemin", "https://self.baemin.com/").ok);
+t("yogiyo 사장님 주소 허용", g.checkNavigation("yogiyo", "https://ceo.yogiyo.co.kr/").ok);
+t("coupangeats 로그인 주소 허용", g.checkNavigation("coupangeats", "https://store.coupangeats.com/merchant/login").ok);
 // 브라우저 프로세스 찾기: 리눅스(ps) / 윈도우(PowerShell) 양쪽 형식
 const B = await import("../../src/lib/platforms/browser.ts");
 const lin = [
